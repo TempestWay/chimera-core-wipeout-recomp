@@ -110,7 +110,7 @@ static uintptr_t resolve(const char *key,int data){
 }
 static void start_runtime(void){
     owner=1;if(setjmp(back))return;
-    runtime_content_configure((uint32_t[5]){1,0,0,0,0});
+    runtime_content_configure((uint32_t[5]){3,1,0,0,0});
     image=mmap(NULL,LSIZE+65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(image==MAP_FAILED)stop("mmap");
     memcpy(image,linked.image,LSIZE);
@@ -167,6 +167,7 @@ static void start_runtime(void){
     ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
     stop("entry returned");
 }
+
 
 
 

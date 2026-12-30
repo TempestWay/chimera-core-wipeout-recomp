@@ -104,7 +104,7 @@ ECL_EXPORT void SetButton(int i,int v){
     if(i==0){if(v && !down){details^=1;draw();}down=v;}
 }
 ECL_EXPORT void SetAxis(int i,int v){}
-ECL_EXPORT void FrameAdvance(uint64_t f){if(!started){started=1;start_runtime();draw();}}
+ECL_EXPORT void FrameAdvance(uint64_t f){if(!started){started=1;if(!partial)start_runtime();else strcpy(status_line,"Link only / missing PSARC media");draw();}}
 ECL_EXPORT uint32_t *GetVideoBgra(void){return pixels[0];}
 ECL_EXPORT int GetVideoWidth(void){return 960;}
 ECL_EXPORT int GetVideoHeight(void){return 540;}
@@ -115,5 +115,6 @@ ECL_EXPORT const char *GetMemoryDomainName(int i){return i==1?"LINK":i?NULL:"BOO
 ECL_EXPORT byte *GetMemoryDomainPtr(int i){return i==1?(byte*)&linked:i?NULL:(byte*)&boot;}
 ECL_EXPORT int64_t GetMemoryDomainSize(int i){return i==1?sizeof linked:i?0:BOOT_BYTES;}
 ECL_EXPORT int GetMemoryDomainWritable(int i){return 0;}
+
 
 

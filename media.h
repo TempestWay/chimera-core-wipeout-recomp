@@ -26,7 +26,7 @@ static struct handle *descriptor(int fd){
 int64_t runtime_file_open(const char *path,int flags,int mode){
     mz_zip_archive_file_stat st;
     int idx=lookup_path(path,&st);
-    if(idx<0)return idx;
+    if(idx<0){fprintf(stderr,"WOOC missing %.100s\n",path?path:"null");return idx;}
     if(flags&3)return -EROFS;
     for(int i=3;i<256;i++)if(!handles[i].used){
         handles[i]=(struct handle){1,idx,st.m_uncomp_size};
@@ -124,3 +124,4 @@ static uintptr_t media_service(const char *key){
     };
     return RUNTIME_LOOKUP(api,key);
 }
+
