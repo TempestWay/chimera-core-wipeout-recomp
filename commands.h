@@ -66,12 +66,32 @@ static int embedded_ps(U *p,U n,U id,U mod){
     v[0]=(uintptr_t)code>>8;
     return ps_set(p,n,v);
 }
-static int update_ps(U *p,U n,const U *v){
-    if(ps_set(p,n,v))return -1;
-    for(U i=v?8:4;i<(v?28:7);i+=2+((p[i]>>16)&0x3fff)){
+static void encode_updates(U *p,U first,U end){
+    for(U i=first;i<end;i+=2+((p[i]>>16)&0x3fff)){
         p[i]=(p[i]&0xffff0000)|0x1000;
         p[i+1]|=0xc01e0000;
     }
+}
+static int update_vs(U *p,U n,const U *v,U mod){
+    if(vs_set(p,n,v,mod))return -1;
+    encode_updates(p,8,17);
+    return 0;
+}
+static int update_ps(U *p,U n,const U *v){
+    if(ps_set(p,n,v))return -1;
+    encode_updates(p,v?8:4,v?28:7);
+    return 0;
+}
+static int legacy_ps(U *p,U n,const U *v){
+    if(v)return ps_set(p,n,v);
+    if(!p || n<40)return -1;
+    U seq[40]={0xc0027600,8,0,0,0xc0016900,0x203,0,0xc01f1000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int legacy_update(U *p,U n,const U *v){
+    if(v)return update_ps(p,n,v);
+    if(legacy_ps(p,n,v))return -1;
+    encode_updates(p,4,7);
     return 0;
 }
 static int cs_set(U *p,U n,const U *v,U mod){
@@ -79,6 +99,12 @@ static int cs_set(U *p,U n,const U *v,U mod){
     U regs=mod?(v[2]&0xfffffc3f)|mod:v[2];
     U seq[]={0xc0027600,0x20c,v[0],0,0xc0027600,0x212,regs,v[3],
         0xc0037600,0x207,v[4],v[5],v[6],0xc00a1000,0};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int legacy_cs(U *p,U n,const U *v){return cs_set(p,n,v,0);}
+static int draw_offset(U *p,U n,U offset,U count,U flags){
+    if(!p || n!=9)return -1;
+    U seq[9]={0xc0033500|(flags&1),count,offset,count,0,0xc0021000};
     memcpy(p,seq,sizeof seq);return 0;
 }
 static int draw_auto(U *p,U n,U count,U flags){
@@ -152,7 +178,7 @@ static int decode_packet(Pm4State *s,const U *p,U len){
     case 0x16:
         if(len!=3 && len!=4)return 0;
         s->dispatches++;break;
-    case 0x2d:case 0x27:case 0x24:case 0x25:
+    case 0x2d:case 0x27:case 0x24:case 0x25:case 0x35:
         s->draws++;break;
     }
     return 1;
@@ -161,6 +187,8 @@ static int decode_packet(Pm4State *s,const U *p,U len){
 static int test_packets(void){
     Pm4State s={0};
     U p[40]={0},v[]={0x123,0,0,0,8,4,1};
+    if(update_vs(p,29,v,0) || p[9]!=0xc01e0207 || p[12]!=0xc01e01b1
+        || p[15]!=0xc01e01c3 || p[17]!=0xc00a1000 || update_vs(p,28,v,0)!=-1)return 0;
     if(embedded_vs(p,29,0,0) || ((u64)p[2]<<8)!=(u64)shader_code
         || embedded_ps(p,40,0,0) || ((u64)p[2]<<8)!=(u64)ps0_code
         || embedded_ps(p,40,1,0) || ((u64)p[2]<<8)!=(u64)ps1_code
@@ -220,6 +248,9 @@ static uintptr_t command_service(const char *key){
         {"sceGnmSetVsShader",vs_set},{"sceGnmSetPsShader350",ps_set},{"sceGnmSetCsShaderWithModifier",cs_set},
         {"sceGnmSetEmbeddedVsShader",embedded_vs},{"sceGnmSetEmbeddedPsShader",embedded_ps},
         {"sceGnmUpdatePsShader350",update_ps},
+        {"sceGnmUpdateVsShader",update_vs},{"sceGnmSetCsShader",legacy_cs},
+        {"sceGnmSetPsShader",legacy_ps},{"sceGnmUpdatePsShader",legacy_update},
+        {"sceGnmDrawIndexOffset",draw_offset},
         {"sceGnmDrawIndexAuto",draw_auto},{"sceGnmSubmitCommandBuffers",inspect_batch},
         {"sceGnmDispatchDirect",dispatch_direct},{"sceGnmDispatchIndirect",dispatch_indirect},
         {"sceGnmDrawIndex",draw_index},{"sceGnmDingDong",inspect_ring},
