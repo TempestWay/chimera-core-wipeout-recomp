@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$Zip,
       [string]$Core="$PSScriptRoot/build/wipeout-recomp.chimeraCore",
-      [string]$Reference)
+      [string]$Reference,
+      [switch]$LinkOnly)
 $ErrorActionPreference='Stop'
 $runner='H:\EMULADORES\chimera Nightly 2026-12-12 (414da0c9)\bin\chimera-run.exe'
 $Zip=(Resolve-Path -LiteralPath $Zip).Path
@@ -15,14 +16,27 @@ try {
     & $runner --new-project game.chimeraProject $Core --file "game=$Zip" --movie movie.txt
     if($LASTEXITCODE){throw 'Project creation failed'}
     $common=@('--project','game.chimeraProject',$Core,'--files',(Split-Path -LiteralPath $Zip),'--cache-dir','cache')
-    & $runner @common --frames 4 --dump BOOT=boot.bin --screenshot 0=main.tga --screenshot 3=details.tga --save-state 2=loader.state *> run.log
+    & $runner @common --frames 4 --dump BOOT=boot.bin --dump LINK=boot-linked.bin --screenshot 0=main.tga --screenshot 3=details.tga --save-state 2=loader.state *> run.log
     if($LASTEXITCODE){Get-Content run.log -Tail 15;throw 'Loader failed'}
     $actual=(Get-FileHash boot.bin).Hash
     Write-Output "BOOT SHA256 $actual"
     if($actual -ne $expected){throw 'Image mismatch'}
+    $linked=(Get-FileHash boot-linked.bin).Hash
+    if($linked -ne '96A212AE05E70C2FE6E6839217C8686E06CF9C7C14AFE9B83B9B6A90231E14A1'){throw 'G3PROBE5 mismatch'}
+    Write-Output "LINK SHA256 $linked"
+    $log=Get-Content run.log -Raw
+    if($LinkOnly){
+        if($log.Contains('WOOC entering')){throw 'Unexpected runtime entry'}
+    }else{
+        foreach($mark in 'WOOC module 0 returned 0','WOOC module 1 returned 0','WOOC module 2 returned 0','WOOC entering +0x80','Welcome to WipEout','FIOS2: built'){
+            if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
+        }
+        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped' | ForEach-Object Line
+    }
     if((Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
-    & $runner @common --state loader.state --frames 1 --dump BOOT=restored.bin --screenshot 0=restored.tga *> restore.log
+    & $runner @common --state loader.state --frames 1 --dump BOOT=restored.bin --dump LINK=restored-link.bin --screenshot 0=restored.tga *> restore.log
     if($LASTEXITCODE){Get-Content restore.log -Tail 15;throw 'Restore failed'}
-    if((Get-FileHash restored.bin).Hash -ne $actual -or (Get-FileHash restored.tga).Hash -ne (Get-FileHash details.tga).Hash){throw 'Restored state mismatch'}
-    Write-Output "Loader state verified, $((Get-Item loader.state).Length) bytes"
+    if((Get-FileHash restored-link.bin).Hash -ne $linked -or (Get-FileHash restored.bin).Hash -ne $actual -or (Get-FileHash restored.tga).Hash -ne (Get-FileHash details.tga).Hash){throw 'Restored state mismatch'}
+    Write-Output "Diagnostic state verified, $((Get-Item loader.state).Length) bytes"
 } finally {Pop-Location}
+
