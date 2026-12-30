@@ -1,11 +1,14 @@
-// Single-thread startup, SysV AMD64 ABI. All addresses are internal to miniBox.
+// PS4 startup, SysV AMD64 ABI. All addresses are internal to miniBox.
 #include <sys/mman.h>
 #include <setjmp.h>
+#include <pthread.h>
 #include "digest.h"
 static int started;
 static char status_line[80]="Ready";
 static byte *image;
 static jmp_buf back;
+static _Thread_local int owner;
+static _Thread_local void *game_tcb;
 static int verify_image(void){
     struct sha256 hash;
     byte md[32];char hex[65];
@@ -16,7 +19,8 @@ static int verify_image(void){
 }
 static _Noreturn void stop(const char *reason){
     snprintf(status_line,sizeof status_line,"Stop   %.58s",reason);
-    fprintf(stderr,"WOOC %s\n",status_line);longjmp(back,1);
+    fprintf(stderr,"WOOC %s\n",status_line);if(!owner)pthread_exit(NULL);
+    longjmp(back,1);
 }
 #include "upstream/src/runtime.h"
 static const struct {const char *nid,*name;} symbols[]={
@@ -36,15 +40,21 @@ static void missing(unsigned i){
     fprintf(stderr,"WOOC import %u caller +%lx\n",i,(unsigned long)__builtin_return_address(0)-(unsigned long)image);
     const char *s=runtime_symbol(linked.name[i]);stop(s?s:linked.name[i]);
 }
-static byte tls[5][2048] __attribute__((aligned(64)));
-static u64 dtv[6],thread_record[128];
+static _Thread_local byte tls[5][2048] __attribute__((aligned(64)));
+void set_game_tcb(void *ptr){
+    game_tcb=ptr;
+    for(int i=0;i<3;i++){
+        u64 *m=linked.module[i];
+        memcpy(tls[i+2],image+m[3],m[5]);
+    }
+}
 static void *get_tls(u64 *x){
     if(!x || x[0]<2 || x[0]>4 || x[1]>=linked.module[x[0]-2][4])stop("TLS index");
     return tls[x[0]]+x[1];
 }
 static void *process_parameters(void){return image+linked.proc;}
-static void *current_thread(void){return thread_record;}
-int32_t *runtime_errno(void){static int value;return &value;}
+
+
 static void finish(void){stop("exit");}
 static int cleanup_count;
 static struct {void *fn,*arg,*module;} cleanup[8192];
@@ -84,9 +94,9 @@ static uintptr_t resolve(const char *key,int data){
     SERVICE("959qrazPIrg#libkernel",process_parameters);
     SERVICE("p5EcQeEeJAE#libkernel",set_heap);
     SERVICE("9BcDykPmo1I#libkernel",runtime_errno);
-    SERVICE("aI+OeCz8xrQ#libkernel",current_thread);
+
     #undef SERVICE
-    uintptr_t (*resolvers[])(const char*)={runtime_mutex_resolve,runtime_kernel_resolve,
+    uintptr_t (*resolvers[])(const char*)={runtime_thread_resolve,runtime_mutex_resolve,runtime_kernel_resolve,
         runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve,runtime_extra_resolve,memory_service};
     char canonical[128];
     if(strstr(key,"#libScePosix")){
@@ -98,31 +108,25 @@ static uintptr_t resolve(const char *key,int data){
     return 0;
 }
 static void start_runtime(void){
-    if(setjmp(back))return;
+    owner=1;if(setjmp(back))return;
     runtime_content_configure((uint32_t[5]){1,0,0,0,0});
     image=mmap(NULL,LSIZE+65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(image==MAP_FAILED)stop("mmap");
     memcpy(image,linked.image,LSIZE);
     byte *stubs=image+LSIZE;
-    u64 *slot=(u64*)(stubs+61440);
-    u64 align=linked.tls[3]?linked.tls[3]:16;
-    u64 *tcb=(u64*)(tls[1]+((linked.tls[2]+align-1)&~(align-1)));
-    *slot=tcb[0]=(u64)tcb;tcb[1]=(u64)dtv;tcb[2]=(u64)thread_record;
-    memcpy(tls[1],image+linked.tls[0],linked.tls[1]);
-    dtv[1]=(u64)tls[1];
-    for(int i=0;i<3;i++){
-        u64 *m=linked.module[i];
-        memcpy(tls[i+2],image+m[3],m[5]);dtv[i+2]=(u64)tls[i+2];
-    }
-    // Load the emulated thread pointer via RIP-relative addressing. Leave FS and GS alone.
+    owner=1;
+    runtime_set_main_tls(image+linked.tls[0],linked.tls[1],linked.tls[2],linked.tls[3]);
+    runtime_thread_attach_main();
+    // PS4 TLS uses a separate per-thread pointer in miniBox musl TLS.
+    intptr_t offset=(intptr_t)&game_tcb-(intptr_t)__builtin_thread_pointer();
+    if(offset<INT32_MIN || offset>INT32_MAX)stop("TCB offset");
+    int32_t disp=offset;
     int sites=0;
     for(int s=0;s<13;s++){
         u64 *seg=linked.seg[s];if(!(seg[2]&1))continue;
         for(byte *p=image+seg[0];p+9<=image+seg[0]+seg[1];p++)
             if(*p==101 && !memcmp(p,"\x65\x48\x8b\x04\x25\0\0\0\0",9)){
-                int32_t disp=(byte*)slot-(p+7);
-                memcpy(p,"\x48\x8b\x05",3);memcpy(p+3,&disp,4);
-                p[7]=p[8]=0x90;p+=8;sites++;
+                p[0]=0x64;memcpy(p+5,&disp,4);p+=8;sites++;
             }
     }
     if(sites!=37)stop("TLS sites");
@@ -162,5 +166,6 @@ static void start_runtime(void){
     ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
     stop("entry returned");
 }
+
 
 
