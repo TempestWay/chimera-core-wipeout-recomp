@@ -51,6 +51,29 @@ static int ps_set(U *p,U n,const U *v){
         0xc0016900,0x203,v[10],0xc0016900,0x8f,v[11],0xc00a1000,0};
     memcpy(p,seq,sizeof seq);return 0;
 }
+static int embedded_vs(U *p,U n,U id,U mod){
+    if(id)return -1;
+    U v[8];
+    memcpy(v,shader_code+24,sizeof v);
+    v[0]=(uintptr_t)shader_code>>8;
+    return vs_set(p,n,v,0);
+}
+static int embedded_ps(U *p,U n,U id,U mod){
+    if(id>1)return -1;
+    const U *code=id?ps1_code:ps0_code;
+    U v[12];
+    memcpy(v,code+(id?14:16),sizeof v);
+    v[0]=(uintptr_t)code>>8;
+    return ps_set(p,n,v);
+}
+static int update_ps(U *p,U n,const U *v){
+    if(ps_set(p,n,v))return -1;
+    for(U i=v?8:4;i<(v?28:7);i+=2+((p[i]>>16)&0x3fff)){
+        p[i]=(p[i]&0xffff0000)|0x1000;
+        p[i+1]|=0xc01e0000;
+    }
+    return 0;
+}
 static int cs_set(U *p,U n,const U *v,U mod){
     if(!p || n<25 || !v || v[1] || (mod&0xfffffc3f))return -1;
     U regs=mod?(v[2]&0xfffffc3f)|mod:v[2];
@@ -137,7 +160,11 @@ static int decode_packet(Pm4State *s,const U *p,U len){
 // Run on the small startup ZIP, inside the same miniBox as the full game.
 static int test_packets(void){
     Pm4State s={0};
-    U p[25]={0},v[]={0x123,0,0,0,8,4,1};
+    U p[40]={0},v[]={0x123,0,0,0,8,4,1};
+    if(embedded_vs(p,29,0,0) || ((u64)p[2]<<8)!=(u64)shader_code
+        || embedded_ps(p,40,0,0) || ((u64)p[2]<<8)!=(u64)ps0_code
+        || embedded_ps(p,40,1,0) || ((u64)p[2]<<8)!=(u64)ps1_code
+        || update_ps(p,40,NULL) || p[5]!=0xc01e0203)return 0;
     if(push_marker(p,6,"abc") || p[0]!=0xc0041000 || p[1]!=0x68750001
         || strcmp((char*)(p+2),"abc") || pop_marker(p,6) || p[1]!=0x68750002)return 0;
     if(cs_set(p,25,v,0) || !decode_packet(&s,p,4) || !decode_packet(&s,p+8,5)
@@ -191,6 +218,8 @@ static uintptr_t command_service(const char *key){
         {"sceVideoOutIsFlipPending",pending},{"sceVideoOutGetFlipStatus",flip_status},
         {"sceGnmInsertWaitFlipDone",flip_wait},{"sceGnmSetVgtControl",vgt},{"sceGnmResetVgtControl",reset_vgt},
         {"sceGnmSetVsShader",vs_set},{"sceGnmSetPsShader350",ps_set},{"sceGnmSetCsShaderWithModifier",cs_set},
+        {"sceGnmSetEmbeddedVsShader",embedded_vs},{"sceGnmSetEmbeddedPsShader",embedded_ps},
+        {"sceGnmUpdatePsShader350",update_ps},
         {"sceGnmDrawIndexAuto",draw_auto},{"sceGnmSubmitCommandBuffers",inspect_batch},
         {"sceGnmDispatchDirect",dispatch_direct},{"sceGnmDispatchIndirect",dispatch_indirect},
         {"sceGnmDrawIndex",draw_index},{"sceGnmDingDong",inspect_ring},
