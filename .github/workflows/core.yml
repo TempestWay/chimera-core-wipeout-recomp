@@ -23,6 +23,12 @@ jobs:
           path: miniz
           submodules: recursive
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: AbdelmoumenDeghbouche/wipeout_pc
+          ref: fc68fb78344cd6b3b83878101f697ad192078caa
+          path: upstream
+          persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y meson ninja-build python3-pil fonts-dejavu-core
       - uses: actions/cache@v4
         id: cache
@@ -39,4 +45,5 @@ jobs:
           name: wipeout-recomp-x86_64
           path: build/wipeout-recomp.chimeraCore
           if-no-files-found: error
+
 

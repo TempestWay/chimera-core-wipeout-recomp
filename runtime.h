@@ -18,9 +18,23 @@ static _Noreturn void stop(const char *reason){
     snprintf(status_line,sizeof status_line,"Stop   %.58s",reason);
     fprintf(stderr,"WOOC %s\n",status_line);longjmp(back,1);
 }
+#include "upstream/src/runtime.h"
+static const struct {const char *nid,*name;} symbols[]={
+#include "upstream/src/import_names.inc"
+};
+const char *runtime_symbol(const char *key){
+    for(int i=0;i<sizeof symbols/sizeof *symbols;i++)
+        if(!strcmp(key,symbols[i].nid))return symbols[i].name;
+    return NULL;
+}
+uintptr_t runtime_lookup(const RuntimeExport *table,size_t n,const char *key){
+    const char *name=runtime_symbol(key);
+    if(name)for(int i=0;i<n;i++)if(!strcmp(name,table[i].name))return (uintptr_t)table[i].function;
+    return 0;
+}
 static void missing(unsigned i){
     fprintf(stderr,"WOOC import %u caller +%lx\n",i,(unsigned long)__builtin_return_address(0)-(unsigned long)image);
-    stop(linked.name[i]);
+    const char *s=runtime_symbol(linked.name[i]);stop(s?s:linked.name[i]);
 }
 static byte tls[5][2048] __attribute__((aligned(64)));
 static u64 dtv[6],thread_record[128];
@@ -30,7 +44,7 @@ static void *get_tls(u64 *x){
 }
 static void *process_parameters(void){return image+linked.proc;}
 static void *current_thread(void){return thread_record;}
-static int *guest_errno(void){static int value;return &value;}
+int32_t *runtime_errno(void){static int value;return &value;}
 static void finish(void){stop("exit");}
 static int cleanup_count;
 static struct {void *fn,*arg,*module;} cleanup[8192];
@@ -68,13 +82,23 @@ static uintptr_t resolve(const char *key,int data){
     SERVICE("vNe1w4diLCs#libkernel",get_tls);
     SERVICE("959qrazPIrg#libkernel",process_parameters);
     SERVICE("p5EcQeEeJAE#libkernel",set_heap);
-    SERVICE("9BcDykPmo1I#libkernel",guest_errno);
+    SERVICE("9BcDykPmo1I#libkernel",runtime_errno);
     SERVICE("aI+OeCz8xrQ#libkernel",current_thread);
     #undef SERVICE
+    uintptr_t (*resolvers[])(const char*)={runtime_mutex_resolve,runtime_kernel_resolve,
+        runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve};
+    char canonical[128];
+    if(strstr(key,"#libScePosix")){
+        snprintf(canonical,sizeof canonical,"%.11s#libkernel",key);key=canonical;
+    }
+    for(int j=0;j<sizeof resolvers/sizeof *resolvers;j++){
+        uintptr_t p=resolvers[j](key);if(p)return p;
+    }
     return 0;
 }
 static void start_runtime(void){
     if(setjmp(back))return;
+    runtime_content_configure((uint32_t[5]){1,0,0,0,0});
     image=mmap(NULL,LSIZE+65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(image==MAP_FAILED)stop("mmap");
     memcpy(image,linked.image,LSIZE);
@@ -137,3 +161,4 @@ static void start_runtime(void){
     ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
     stop("entry returned");
 }
+
