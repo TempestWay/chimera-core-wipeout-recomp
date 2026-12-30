@@ -16,7 +16,7 @@ version='0.2.0-dev-'+rev('.')[:8]
 config=dict(coreName='wipeout-recomp',kind='game',systemId='WOOC',
     systemNames={'WOOC':'WipEout Omega Collection (runtime test)'},author='TempestWay',
     url=url,version=version,runsOn=['windows-x86_64','linux-x86_64'],romFile='rom',
-    deterministic=False,memoryLayoutMiB=[128,4,128,4,512],
+    deterministic=False,memoryLayoutMiB=[128,4,32,4,6144],
     video=dict(drawEveryFrame=True,width=960,height=540,vsyncNumerator=60,
                vsyncDenominator=1,getBgra='GetVideoBgra'),
     audio=dict(samplesPerFrame=800,channels=2,rate=48000,get='GetAudio'),
@@ -34,4 +34,5 @@ with zipfile.ZipFile('build/wipeout-recomp.chimeraCore','w',zipfile.ZIP_DEFLATED
     for name,obj in files.items(): z.writestr(name,json.dumps(obj,indent=2))
     z.writestr('LICENSES.md','\n\n'.join(Path(p).read_text() for p in
         ['LICENSE','kit/LICENSE','kit/NOTICE','miniz/LICENSE','/usr/share/doc/fonts-dejavu-core/copyright']))
+
 

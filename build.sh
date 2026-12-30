@@ -21,16 +21,20 @@ echo '}; uintptr_t runtime_extra_resolve(const char *key){return RUNTIME_LOOKUP(
 sed -e '/asm\/prctl.h/d' -e '/syscall(SYS_arch_prctl/c\    extern void set_game_tcb(void *); set_game_tcb(base);' \
     -e '/pthread_setname_np/d' -e 's/void \*stack_memory=runtime_low_map(.*);/void *stack_memory=NULL;/' \
     upstream/src/runtime_thread.c > build/thread.c
+sed -n '1,8p;10,223p;599,650p;691,700p' upstream/src/runtime_services.c > build/services.c
+echo '}; int runtime_pad_second_user(void){return 0;}
+uintptr_t runtime_services_resolve(const char *key){return RUNTIME_LOOKUP(exports,key);}' >> build/services.c
 gcc -O2 -Iupstream/src -specs "$sr/lib/musl-gcc.specs" -fvisibility=hidden -mcmodel=large \
   -fcf-protection=none -fno-stack-protector -fno-pic -fno-pie -DCHIMERA_GUEST \
   -Ikit/extern/emulibc -Ikit/source/guest/include -Ikit/extern/jsmn -Ibuild -Iminiz \
   -DMINIZ_NO_TIME -DMINIZ_NO_STDIO -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
-  guest.c build/keys.c build/extra.c build/thread.c upstream/src/runtime_{mutex,rwlock,sema,content}.c miniz/miniz{,_zip,_tinfl,_tdef}.c -static -no-pie \
-  -Wl,--eh-frame-hdr,-O2,--no-relax,-z,stack-size=8388608 \
+  guest.c build/services.c build/keys.c build/extra.c build/thread.c upstream/src/runtime_{mutex,rwlock,sema,content}.c miniz/miniz{,_zip,_tinfl,_tdef}.c -static -no-pie \
+  -Wl,-Ttext-segment=0x1000000000,--eh-frame-hdr,-O2,--no-relax,-z,stack-size=8388608 \
   -T "$kit/source/guest/linkscript.T" "$mb/source/guest/"{cxxglue,emulibc}.c.o \
   -L"$sr/lib" -Wl,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_broadcast,-u,pthread_key_create \
   -lstdc++ -lgcc -lgcc_eh -lc -o build/core.wbx
 /usr/bin/python3 package.py
+
 
 
 
