@@ -33,11 +33,10 @@ jobs:
         run: |
           meson setup kit/build/cpp kit -Dguest_cpp=true
           ninja -C kit/build/cpp > build.log || { tail -100 build.log; exit 1; }
-      - if: hashFiles('guest.c') != ''
-        run: bash build.sh
-      - if: hashFiles('guest.c') != ''
-        uses: actions/upload-artifact@v4
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
         with:
           name: wipeout-recomp-x86_64
           path: build/wipeout-recomp.chimeraCore
           if-no-files-found: error
+
