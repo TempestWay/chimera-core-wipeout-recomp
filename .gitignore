@@ -1,0 +1,8 @@
+build/
+kit/
+miniz/
+*.zip
+*.bin
+*.psarc
+*.chimeraCore
+*.chimeraProject
