@@ -73,28 +73,101 @@ static int dispatch_indirect(U *p,U n,U offset,U flags){
     U seq[7]={0xc0011602|(flags&1),offset,1|(flags&24),0xc0021000};
     memcpy(p,seq,sizeof seq);return 0;
 }
+static int dispatch_mec(U *p,U n,u64 addr,U flags){
+    if(!p || n!=8 || !addr || (addr&3))return -1;
+    U seq[8]={0xc0021602|(flags&1),addr,addr>>32,1|(flags&24),0xc0021000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int compute_wait(U *p,U n,u64 addr,U mask,U cmp,U ref){
+    if(!p || n!=14)return -1;
+    U mem=addr>65535;
+    U seq[14]={0xc0021000,0,0,0,0xc0053c00,(mem<<4)|(cmp&7),
+        addr&(mem?0xfffffffcu:65535u),addr>>32,ref,mask,10,0xc0011000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static void flush_garlic(void){__atomic_thread_fence(__ATOMIC_SEQ_CST);}
+static int submits_allowed(void){return 1;}
+static int marker(U *p,U n,const char *name,U tag,const U *color){
+    if(!p || !name || n<6 || n>0x4001)return -1;
+    size_t len=strnlen(name,4*(n-2)),k=len+(color?4:0);
+    if(2+(k+8)/4+2*((k+12)/8)!=n)return -1;
+    p[0]=0xc0001000|((n-2)<<16);p[1]=tag;
+    byte *data=(byte*)(p+2);
+    memset(data,0,4*(n-2));
+    memcpy(data,name,len);
+    if(color)memcpy(data+len+9,color,4);
+    return 0;
+}
+static int push_marker(U *p,U n,const char *name){return marker(p,n,name,0x68750001,NULL);}
+static int set_marker(U *p,U n,const char *name){return marker(p,n,name,0x68750003,NULL);}
+static int push_color(U *p,U n,const char *name,U color){return marker(p,n,name,0x6875000e,&color);}
+static int pop_marker(U *p,U n){
+    if(!p || n!=6)return -1;
+    U seq[6]={0xc0041000,0x68750002};
+    memcpy(p,seq,sizeof seq);return 0;
+}
 static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
     if(!p || n!=10 || !addr || (addr&1) || (flags&0x1ffffffe))return -1;
     U seq[10]={0xc0042700,count,addr,addr>>32,count,0,0xc0021000};
     memcpy(p,seq,sizeof seq);return 0;
 }
-// Count complete PM4 packets. Do not acknowledge GPU completion or invent a frame.
+// Track shader register writes within a submission. Addresses are guest values.
+typedef struct {U sh[0x400];U dispatches,draws;} Pm4State;
+static int decode_packet(Pm4State *s,const U *p,U len){
+    U op=(p[0]>>8)&255;
+    switch(op){
+    case 0x76:{
+        U first=p[1]&65535;
+        if(len<3 || first>=0x400 || len-2>0x400-first)return 0;
+        memcpy(s->sh+first,p+2,(len-2)*4);break;
+    }
+    case 0x15:
+        if(len!=5)return 0;
+        if(!s->dispatches)fprintf(stderr,"WOOC PM4 dispatch %ux%ux%u local %ux%ux%u CS %08x:%08x\n",
+            p[1],p[2],p[3],s->sh[0x207],s->sh[0x208],s->sh[0x209],s->sh[0x20d],s->sh[0x20c]);
+        s->dispatches++;break;
+    case 0x16:
+        if(len!=3 && len!=4)return 0;
+        s->dispatches++;break;
+    case 0x2d:case 0x27:case 0x24:case 0x25:
+        s->draws++;break;
+    }
+    return 1;
+}
+// Run on the small startup ZIP, inside the same miniBox as the full game.
+static int test_packets(void){
+    Pm4State s={0};
+    U p[25]={0},v[]={0x123,0,0,0,8,4,1};
+    if(push_marker(p,6,"abc") || p[0]!=0xc0041000 || p[1]!=0x68750001
+        || strcmp((char*)(p+2),"abc") || pop_marker(p,6) || p[1]!=0x68750002)return 0;
+    if(cs_set(p,25,v,0) || !decode_packet(&s,p,4) || !decode_packet(&s,p+8,5)
+        || s.sh[0x20c]!=0x123 || s.sh[0x208]!=4)return 0;
+    if(dispatch_direct(p,8,1,2,3,0)!=-1 || dispatch_direct(p,9,1,2,3,25)
+        || p[0]!=0xc0031503 || p[4]!=25 || p[5]!=0xc0021000
+        || decode_packet(&s,p,4) || !decode_packet(&s,p,5))return 0;
+    if(dispatch_indirect(p,7,12,0) || !decode_packet(&s,p,3)
+        || dispatch_mec(p,8,0x100000008ULL,0) || p[2]!=1 || !decode_packet(&s,p,4))return 0;
+    if(draw_index(p,10,64,3,0,0)!=-1 || draw_index(p,10,64,4,0,0)
+        || p[4]!=64 || !decode_packet(&s,p,6))return 0;
+    if(compute_wait(p,14,0x100000007ULL,255,3,1) || p[5]!=19 || p[6]!=4 || p[7]!=1)return 0;
+    U overflow[]={0xc0027600,0x3ff,1,2};
+    return !decode_packet(&s,overflow,4) && s.dispatches==3 && s.draws==1;
+}
+// Do not acknowledge GPU completion or invent a frame.
 static int inspect_batch(U count,const U *const *buffers,const U *sizes){
     if(!count || count>64 || !buffers || !sizes)stop("invalid PM4 submission");
+    Pm4State s={0};
     for(U i=0;i<count;i++){
-        const U *p=buffers[i];U words=sizes[i]/4,packets=0,draws=0,dispatches=0;
+        const U *p=buffers[i];U words=sizes[i]/4,packets=0;
+        s.draws=s.dispatches=0;
         if(!p || (sizes[i]&3) || words>(1u<<22))stop("invalid PM4 length");
         for(U j=0;j<words;){
             U head=p[j],type=head>>30,len=type==2?1:2+((head>>16)&0x3fff);
             if(type==1 || len>words-j)stop("invalid PM4 packet");
-            if(type==3){
-                U op=(head>>8)&255;
-                draws+=op==0x2d || op==0x27 || op==0x24 || op==0x25;
-                dispatches+=op==0x15 || op==0x16;
-            }
+            if(type==3 && !decode_packet(&s,p+j,len))stop("invalid PM4 payload");
             packets++;j+=len;
         }
-        fprintf(stderr,"WOOC PM4 %u words %u packets %u draws %u dispatches\n",words,packets,draws,dispatches);
+        fprintf(stderr,"WOOC PM4 %u words %u packets %u draws %u dispatches\n",words,packets,s.draws,s.dispatches);
     }
     stop("GPU submission requires Liverpool renderer");
 }
@@ -121,6 +194,11 @@ static uintptr_t command_service(const char *key){
         {"sceGnmDrawIndexAuto",draw_auto},{"sceGnmSubmitCommandBuffers",inspect_batch},
         {"sceGnmDispatchDirect",dispatch_direct},{"sceGnmDispatchIndirect",dispatch_indirect},
         {"sceGnmDrawIndex",draw_index},{"sceGnmDingDong",inspect_ring},
+        {"sceGnmDingDongForWorkload",inspect_ring},{"sceGnmComputeWaitOnAddress",compute_wait},
+        {"sceGnmDispatchIndirectOnMec",dispatch_mec},{"sceGnmFlushGarlic",flush_garlic},
+        {"sceGnmAreSubmitsAllowed",submits_allowed},
+        {"sceGnmInsertPushMarker",push_marker},{"sceGnmInsertPopMarker",pop_marker},
+        {"sceGnmInsertPushColorMarker",push_color},{"sceGnmInsertSetMarker",set_marker},
         {"sceGnmSubmitAndFlipCommandBuffers",inspect_batch},
         {"sceGnmSubmitAndFlipCommandBuffersForWorkload",inspect_work},
         {"sceGnmSubmitCommandBuffersForWorkload",inspect_work}

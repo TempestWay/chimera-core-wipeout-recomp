@@ -62,7 +62,13 @@ static int load(mz_zip_archive *z){
     }
     error="G3PROBE5 link failed";
     if(!finish_link() || !verify_image())return 0;
-    if(mz_zip_reader_get_num_files(z)==5){partial=1;return 1;}
+    if(mz_zip_reader_get_num_files(z)==5){
+        partial=1;
+        error="PM4 self-test failed";
+        if(!test_packets())return 0;
+        fprintf(stderr,"WOOC PM4 self-test passed\n");
+        return 1;
+    }
     error="PSARC header missing or unsupported";
     const u64 sizes_ps[]={13546361856,10741437238,9739820661,2576997583,6397417167,684918648,0,20274064,5664332014,7173845};
     for(int j=0;j<10;j++){

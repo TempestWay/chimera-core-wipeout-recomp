@@ -27,6 +27,7 @@ try {
     $log=Get-Content run.log -Raw
     if($LinkOnly){
         if($log.Contains('WOOC entering')){throw 'Unexpected runtime entry'}
+        if(!$log.Contains('WOOC PM4 self-test passed')){throw 'Missing PM4 self-test'}
     }else{
         foreach($mark in 'WOOC module 0 returned 0','WOOC module 1 returned 0','WOOC module 2 returned 0','WOOC entering +0x80','Welcome to WipEout','FIOS2: built'){
             if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
