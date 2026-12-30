@@ -1,13 +1,13 @@
 // PS4 startup, SysV AMD64 ABI. All addresses are internal to miniBox.
 #include <sys/mman.h>
-#include <setjmp.h>
 #include <pthread.h>
 #include "digest.h"
 static int started;
 static char status_line[80]="Ready";
 static byte *image;
-static jmp_buf back;
-static _Thread_local int owner;
+static pthread_mutex_t run_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t stopped=PTHREAD_COND_INITIALIZER;
+static int halted;
 static _Thread_local void *game_tcb;
 static int verify_image(void){
     struct sha256 hash;
@@ -18,9 +18,15 @@ static int verify_image(void){
     return !strcmp(hex,"96a212ae05e70c2fe6e6839217c8686e06cf9c7c14afe9b83b9b6a90231e14a1");
 }
 static _Noreturn void stop(const char *reason){
-    snprintf(status_line,sizeof status_line,"Stop   %.58s",reason);
-    fprintf(stderr,"WOOC %s\n",status_line);if(!owner)pthread_exit(NULL);
-    longjmp(back,1);
+    pthread_mutex_lock(&run_lock);
+    if(!halted){
+        snprintf(status_line,sizeof status_line,"Stop   %.58s",reason);
+        fprintf(stderr,"WOOC %s\n",status_line);
+        halted=1;
+        pthread_cond_broadcast(&stopped);
+    }
+    pthread_mutex_unlock(&run_lock);
+    pthread_exit(NULL);
 }
 #include "upstream/src/runtime.h"
 static const struct {const char *nid,*name;} symbols[]={
@@ -112,14 +118,12 @@ static uintptr_t resolve(const char *key,int data){
     }
     return 0;
 }
-static void start_runtime(void){
-    owner=1;if(setjmp(back))return;
+static void *run_game(void *unused){
     runtime_content_configure((uint32_t[5]){3,1,0,0,0});
     image=mmap(NULL,LSIZE+65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(image==MAP_FAILED)stop("mmap");
     memcpy(image,linked.image,LSIZE);
     byte *stubs=image+LSIZE;
-    owner=1;
     runtime_set_main_tls(image+linked.tls[0],linked.tls[1],linked.tls[2],linked.tls[3]);
     runtime_thread_attach_main();
     // PS4 TLS uses a separate per-thread pointer in miniBox musl TLS.
@@ -170,6 +174,21 @@ static void start_runtime(void){
     fprintf(stderr,"WOOC entering +0x80\n");fflush(stderr);
     ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
     stop("entry returned");
+}
+// FrameAdvance stays on the original miniBox thread even when a render worker stops.
+static void start_runtime(void){
+    pthread_t game;
+    pthread_attr_t attr;
+    int rc=pthread_attr_init(&attr);
+    if(!rc){
+        rc=pthread_attr_setstacksize(&attr,8u<<20);
+        if(!rc)rc=pthread_create(&game,&attr,run_game,NULL);
+        pthread_attr_destroy(&attr);
+    }
+    if(rc){snprintf(status_line,sizeof status_line,"Game thread error %d",rc);return;}
+    pthread_mutex_lock(&run_lock);
+    while(!halted)pthread_cond_wait(&stopped,&run_lock);
+    pthread_mutex_unlock(&run_lock);
 }
 
 

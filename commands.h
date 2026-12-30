@@ -63,6 +63,21 @@ static int draw_auto(U *p,U n,U count,U flags){
     U seq[]={0xc0012d00,count,2,0xc0021000,0};
     memcpy(p,seq,sizeof seq);return 0;
 }
+static int dispatch_direct(U *p,U n,U x,U y,U z,U flags){
+    if(!p || n!=9 || ((x|y|z)>>31))return -1;
+    U seq[9]={0xc0031502|(flags&1),x,y,z,1|(flags&24),0xc0021000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int dispatch_indirect(U *p,U n,U offset,U flags){
+    if(!p || n!=7)return -1;
+    U seq[7]={0xc0011602|(flags&1),offset,1|(flags&24),0xc0021000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
+    if(!p || n!=10 || !addr || (addr&1) || (flags&0x1ffffffe))return -1;
+    U seq[10]={0xc0042700,count,addr,addr>>32,count,0,0xc0021000};
+    memcpy(p,seq,sizeof seq);return 0;
+}
 // Count complete PM4 packets. Do not acknowledge GPU completion or invent a frame.
 static int inspect_batch(U count,const U *const *buffers,const U *sizes){
     if(!count || count>64 || !buffers || !sizes)stop("invalid PM4 submission");
@@ -83,6 +98,17 @@ static int inspect_batch(U count,const U *const *buffers,const U *sizes){
     }
     stop("GPU submission requires Liverpool renderer");
 }
+static int inspect_ring(U id,U end){
+    if(!id || id>64)return 0x80d17001;
+    struct compute_ring *r=&rings[id-1];
+    if(!r->base || !r->read || end>r->length)return 0x80d17001;
+    U start=*r->read;
+    if(start>=r->length)return 0x80d17001;
+    if(start==end)return 0;
+    const U *parts[]={r->base+start,r->base};
+    U sizes[]={4*((end<start?r->length:end)-start),4*end};
+    return inspect_batch(1+(end && end<start),parts,sizes);
+}
 static int inspect_work(U work,U count,const U *const *buffers,const U *sizes){
     return inspect_batch(count,buffers,sizes);
 }
@@ -93,6 +119,8 @@ static uintptr_t command_service(const char *key){
         {"sceGnmInsertWaitFlipDone",flip_wait},{"sceGnmSetVgtControl",vgt},{"sceGnmResetVgtControl",reset_vgt},
         {"sceGnmSetVsShader",vs_set},{"sceGnmSetPsShader350",ps_set},{"sceGnmSetCsShaderWithModifier",cs_set},
         {"sceGnmDrawIndexAuto",draw_auto},{"sceGnmSubmitCommandBuffers",inspect_batch},
+        {"sceGnmDispatchDirect",dispatch_direct},{"sceGnmDispatchIndirect",dispatch_indirect},
+        {"sceGnmDrawIndex",draw_index},{"sceGnmDingDong",inspect_ring},
         {"sceGnmSubmitAndFlipCommandBuffers",inspect_batch},
         {"sceGnmSubmitAndFlipCommandBuffersForWorkload",inspect_work},
         {"sceGnmSubmitCommandBuffersForWorkload",inspect_work}
