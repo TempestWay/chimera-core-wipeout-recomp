@@ -7,7 +7,7 @@ sr="$mb/guest-sysroot"
 echo '#define MINIZ_EXPORT' > build/miniz_export.h
 /usr/bin/python3 package.py font
 # Only take the kernel key and once APIs. Host clocks and signals are excluded.
-sed -n '1,14p;16,42p;176,198p;208,229p;272,329p' upstream/src/runtime_kernel.c > build/keys.c
+sed -n '1,14p;16,42p;177,198p;208,229p;272,329p' upstream/src/runtime_kernel.c > build/keys.c
 echo 'static const RuntimeExport exports[]={' >> build/keys.c
 sed -n '347,349p;352,353p;/{"scePthreadOnce"/,$p' upstream/src/runtime_kernel.c >> build/keys.c
 sed -n '1,167p;182,206p;487,493p' upstream/src/runtime_extra.c > build/extra.c
@@ -24,6 +24,7 @@ gcc -O2 -Iupstream/src -specs "$sr/lib/musl-gcc.specs" -fvisibility=hidden -mcmo
   -L"$sr/lib" -Wl,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_broadcast,-u,pthread_key_create \
   -lstdc++ -lgcc -lgcc_eh -lc -o build/core.wbx
 /usr/bin/python3 package.py
+
 
 
 
