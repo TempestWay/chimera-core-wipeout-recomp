@@ -1,0 +1,139 @@
+// Single-thread startup, SysV AMD64 ABI. All addresses are internal to miniBox.
+#include <sys/mman.h>
+#include <setjmp.h>
+#include "digest.h"
+static int started;
+static char status_line[80]="Ready";
+static byte *image;
+static jmp_buf back;
+static int verify_image(void){
+    struct sha256 hash;
+    byte md[32];char hex[65];
+    sha256_init(&hash);sha256_update(&hash,&linked,sizeof linked);sha256_sum(&hash,md);
+    for(int i=0;i<32;i++)sprintf(hex+2*i,"%02x",md[i]);
+    fprintf(stderr,"G3PROBE5 %s\n",hex);
+    return !strcmp(hex,"96a212ae05e70c2fe6e6839217c8686e06cf9c7c14afe9b83b9b6a90231e14a1");
+}
+static _Noreturn void stop(const char *reason){
+    snprintf(status_line,sizeof status_line,"Stop   %.58s",reason);
+    fprintf(stderr,"WOOC %s\n",status_line);longjmp(back,1);
+}
+static void missing(unsigned i){
+    fprintf(stderr,"WOOC import %u caller +%lx\n",i,(unsigned long)__builtin_return_address(0)-(unsigned long)image);
+    stop(linked.name[i]);
+}
+static byte tls[5][2048] __attribute__((aligned(64)));
+static u64 dtv[6],thread_record[128];
+static void *get_tls(u64 *x){
+    if(!x || x[0]<2 || x[0]>4 || x[1]>=linked.module[x[0]-2][4])stop("TLS index");
+    return tls[x[0]]+x[1];
+}
+static void *process_parameters(void){return image+linked.proc;}
+static void *current_thread(void){return thread_record;}
+static int *guest_errno(void){static int value;return &value;}
+static void finish(void){stop("exit");}
+static int cleanup_count;
+static struct {void *fn,*arg,*module;} cleanup[8192];
+static int save_cleanup(void *fn,void *arg,void *module){
+    if(cleanup_count==8192)return -1;
+    cleanup[cleanup_count++]=(typeof(cleanup[0])){fn,arg,module};return 0;
+}
+static int at_exit(void *fn){return save_cleanup(fn,NULL,NULL);}
+static int guard_enter(byte *p){return !*p;}
+static void guard_leave(byte *p){*p=1;}
+static void *heap_api;
+static int set_heap(void *p){heap_api=p;return 0;}
+static uintptr_t resolve(const char *key,int data){
+    static u64 guard=0xd895c157103ac900ULL;
+    static int internal=1;
+    static const char *prog="eboot.bin";
+    #define SERVICE(n,f) if(!strcmp(key,n))return (uintptr_t)(f)
+    if(data){
+        SERVICE("f7uOxY9mM1U#libkernel",&guard);
+        SERVICE("ZT4ODD2Ts9o#libSceLibcInternal",&internal);
+        SERVICE("djxxOmW6-aw#libkernel",&prog);
+        return 0;
+    }
+    SERVICE("8G2LB+A3rzg#libc",at_exit);
+    SERVICE("tsvEmnenz48#libc",save_cleanup);
+    SERVICE("tsvEmnenz48#libSceLibcInternal",save_cleanup);
+    SERVICE("3GPpjQdAMTw#libc",guard_enter);
+    SERVICE("9rAeANT2tyE#libc",guard_leave);
+    SERVICE("uMei1W9uyNo#libc",finish);
+    SERVICE("8zTFvBIAIN8#libc",memset);
+    SERVICE("Q3VBxCXhUHs#libc",memcpy);
+    SERVICE("+P6FRGH4LfA#libc",memmove);
+    SERVICE("DfivPArhucg#libc",memcmp);
+    SERVICE("j4ViWNHEgww#libc",strlen);
+    SERVICE("vNe1w4diLCs#libkernel",get_tls);
+    SERVICE("959qrazPIrg#libkernel",process_parameters);
+    SERVICE("p5EcQeEeJAE#libkernel",set_heap);
+    SERVICE("9BcDykPmo1I#libkernel",guest_errno);
+    SERVICE("aI+OeCz8xrQ#libkernel",current_thread);
+    #undef SERVICE
+    return 0;
+}
+static void start_runtime(void){
+    if(setjmp(back))return;
+    image=mmap(NULL,LSIZE+65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    if(image==MAP_FAILED)stop("mmap");
+    memcpy(image,linked.image,LSIZE);
+    byte *stubs=image+LSIZE;
+    u64 *slot=(u64*)(stubs+61440);
+    u64 align=linked.tls[3]?linked.tls[3]:16;
+    u64 *tcb=(u64*)(tls[1]+((linked.tls[2]+align-1)&~(align-1)));
+    *slot=tcb[0]=(u64)tcb;tcb[1]=(u64)dtv;tcb[2]=(u64)thread_record;
+    memcpy(tls[1],image+linked.tls[0],linked.tls[1]);
+    dtv[1]=(u64)tls[1];
+    for(int i=0;i<3;i++){
+        u64 *m=linked.module[i];
+        memcpy(tls[i+2],image+m[3],m[5]);dtv[i+2]=(u64)tls[i+2];
+    }
+    // Load the emulated thread pointer via RIP-relative addressing. Leave FS and GS alone.
+    int sites=0;
+    for(int s=0;s<13;s++){
+        u64 *seg=linked.seg[s];if(!(seg[2]&1))continue;
+        for(byte *p=image+seg[0];p+9<=image+seg[0]+seg[1];p++)
+            if(*p==101 && !memcmp(p,"\x65\x48\x8b\x04\x25\0\0\0\0",9)){
+                int32_t disp=(byte*)slot-(p+7);
+                memcpy(p,"\x48\x8b\x05",3);memcpy(p+3,&disp,4);
+                p[7]=p[8]=0x90;p+=8;sites++;
+            }
+    }
+    if(sites!=37)stop("TLS sites");
+    u64 *binding[NI]={0};
+    for(int j=0;j<NB;j++)binding[linked.bind[j][0]]=linked.bind[j];
+    for(unsigned i=0;i<NI;i++){
+        byte *p=stubs+32*i;
+        uintptr_t handler=(uintptr_t)missing;
+        p[0]=0xbf;memcpy(p+1,&i,4);p[5]=0x48;p[6]=0xb8;
+        memcpy(p+7,&handler,8);p[15]=0xff;p[16]=0xe0;
+    }
+    for(int j=0;j<NR;j++){
+        u64 *r=linked.rel[j],id=r[2],addr=(u64)image+id;
+        if(r[1]){
+            addr=resolve(linked.name[id],r[1]==2);
+            if(!addr && binding[id] && binding[id][2]==r[1])addr=(u64)image+binding[id][1];
+            if(!addr && r[1]==2)stop(linked.name[id]);
+            if(!addr)addr=(u64)(stubs+32*id);
+            addr+=r[3];
+        }
+        memcpy(image+r[0],&addr,8);
+    }
+    if(mprotect(stubs,61440,PROT_READ|PROT_EXEC))stop("stub protection");
+    for(int i=0;i<13;i++){
+        u64 *s=linked.seg[i];
+        if((s[2]&1) && mprotect(image+s[0],(s[1]+4095)&~4095ULL,PROT_READ|PROT_EXEC))stop("code protection");
+    }
+    for(int i=0;i<3;i++){
+        fprintf(stderr,"WOOC starting module %d\n",i);fflush(stderr);
+        int (*init)(u64,void*,void*)=(void*)(image+linked.module[i][2]);
+        int rc=init(0,NULL,NULL);
+        fprintf(stderr,"WOOC module %d returned %d\n",i,rc);
+        if(rc)stop("module init");
+    }
+    struct {u64 argc;const char *argv[2];} args={1,{"/app0/eboot.bin",NULL}};
+    fprintf(stderr,"WOOC entering +0x80\n");fflush(stderr);
+    ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
+    stop("entry returned");
+}

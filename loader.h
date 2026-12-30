@@ -16,6 +16,7 @@ static struct {
 static int fits(u64 pos,u64 len,u64 cap){return pos<=cap && len<=cap-pos;}
 static u64 word(const byte *p){u64 v;memcpy(&v,p,8);return v;}
 
+#include "link.h"
 static int prepare(const byte *src,size_t n,int libc){
     CHECK(n>=32 && !memcmp(src,"O\x15=\x1d",4));
     unsigned count=src[24]+256u*src[25],base=32+32*count;
@@ -46,7 +47,7 @@ static int prepare(const byte *src,size_t n,int libc){
         }
         if(p.p_type==2){dyn=data[i];dn=p.p_filesz;}
         if(p.p_type==0x61000000){blob=data[i];bn=p.p_filesz;}
-        if(!libc && (p.p_type==1 || p.p_type==0x61000010)){
+        if(libc==0 && (p.p_type==1 || p.p_type==0x61000010)){
             CHECK(data[i] && boot.segments<3 && p.p_filesz<=p.p_memsz && fits(p.p_vaddr,p.p_memsz,SIZE));
             u64 *m=boot.loads[boot.segments++];
             m[0]=p.p_vaddr;m[1]=p.p_memsz;m[2]=p.p_flags;
@@ -64,7 +65,8 @@ static int prepare(const byte *src,size_t n,int libc){
     const char *strings=(const char*)blob+t[0x35];
     const byte *symbols=blob+t[0x39];
     unsigned ns=t[0x3f]/24;
-    if(libc){
+    if(libc>0)return link_part(libc,ph,eh.e_phnum,data,dyn,dn,blob,bn,t);
+    if(libc<0){
         for(unsigned i=0;i<ns;i++){
             Elf64_Sym sym;
             memcpy(&sym,symbols+24*i,24);
@@ -121,5 +123,6 @@ static int prepare(const byte *src,size_t n,int libc){
             boot.relocs++;
         }
     }
-    return boot.imports==IMPORTS && boot.relocs==RELOCS;
+    return boot.imports==IMPORTS && boot.relocs==RELOCS && link_part(0,ph,eh.e_phnum,data,dyn,dn,blob,bn,t);
 }
+

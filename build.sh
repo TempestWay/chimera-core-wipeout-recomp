@@ -1,5 +1,6 @@
 set -euo pipefail
 mkdir -p build
+head -n 154 kit/extern/musl/src/crypt/crypt_sha256.c > build/digest.h
 kit="$PWD/kit"
 mb="$kit/build/cpp"
 sr="$mb/guest-sysroot"
@@ -15,3 +16,4 @@ gcc -O2 -specs "$sr/lib/musl-gcc.specs" -fvisibility=hidden -mcmodel=large \
   -L"$sr/lib" -Wl,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_broadcast,-u,pthread_key_create \
   -lstdc++ -lgcc -lgcc_eh -lc -o build/core.wbx
 /usr/bin/python3 package.py
+
