@@ -33,7 +33,7 @@ static void draw(void){
         label(302,"libc.prx     _init_env verified",0xffffffff);
     }else{
         label(214,partial?"PSARC        Startup test without archives":"PSARC        9 archive headers checked",0xffffffff);
-        label(258,"EBOOT        Initial memory image prepared",0xffffffff);
+        label(258,display.opened?"VIDEO OUT    Port open / waiting for GPU output":"EBOOT        Initial memory image prepared",0xffffffff);
         label(302,status_line,0xffffb977);
     }
     label(424,"Experimental runtime    /    No GPU output",0xffffb977);
@@ -115,6 +115,7 @@ ECL_EXPORT const char *GetMemoryDomainName(int i){return i==1?"LINK":i?NULL:"BOO
 ECL_EXPORT byte *GetMemoryDomainPtr(int i){return i==1?(byte*)&linked:i?NULL:(byte*)&boot;}
 ECL_EXPORT int64_t GetMemoryDomainSize(int i){return i==1?sizeof linked:i?0:BOOT_BYTES;}
 ECL_EXPORT int GetMemoryDomainWritable(int i){return 0;}
+
 
 
 

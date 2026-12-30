@@ -1,0 +1,101 @@
+// SysV register and command-buffer adapters for the base-console profile.
+typedef uint32_t U;
+static float output_gamma=1;
+static int gamma_set(float *settings,float gamma){
+    if(!settings)return 0x80290002;
+    if(!(gamma>=0.1f && gamma<=2.f))return 0x80290001;
+    *settings=gamma;return 0;
+}
+static int adjust_color(int h,const float *settings){
+    if(!settings)return 0x80290002;
+    if(h!=1 || !display.opened)return 0x8029000b;
+    output_gamma=*settings;
+    fprintf(stderr,"WOOC gamma %f\n",(double)output_gamma);
+    return 0;
+}
+static u64 labels[16];
+static int pending(int h){return h==1 && display.opened?0:0x8029000b;}
+static int flip_status(int h,u64 *out){
+    if(!out)return 0x80290002;
+    if(pending(h))return 0x8029000b;
+    memset(out,0,64);out[3]=UINT64_MAX;out[7]=UINT32_MAX;
+    return 0;
+}
+static int flip_wait(U *p,U n,int h,U index){
+    if(!p || n!=7 || h!=1 || index>=16)return -1;
+    u64 addr=(u64)&labels[index];
+    U seq[]={0xc0053c00,0x13,addr,addr>>32,0,~0u,10};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int vgt(U *p,U n,U group,U partial,U mode){
+    if(!p || n!=3 || group>=256 || (partial|mode)>1)return -1;
+    p[0]=0xc0016900;p[1]=0x2aa;p[2]=group|(partial<<16);return 0;
+}
+static int reset_vgt(U *p,U n){return vgt(p,n,255,0,0);}
+static int vs_set(U *p,U n,const U *v,U mod){
+    if(!p || n<29 || !v || v[1] || (mod&0xfcfffc3f))return -1;
+    U regs=mod?(v[2]&0xfcfffc3f)|mod:v[2];
+    U seq[]={0xc0027600,0x48,v[0],0,0xc0027600,0x4a,regs,v[3],
+        0xc0016900,0x207,v[6],0xc0016900,0x1b1,v[4],0xc0016900,0x1c3,v[5],0xc00a1000,0};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int ps_set(U *p,U n,const U *v){
+    if(!p || n<40 || (v && v[1]))return -1;
+    if(!v){
+        U disabled[]={0xc0027600,8,0,0,0xc0016900,0x203,0,0xc0016900,0x8f,15,0xc01c1000,0};
+        memcpy(p,disabled,sizeof disabled);return 0;
+    }
+    U seq[]={0xc0027600,8,v[0],0,0xc0027600,10,v[2],v[3],
+        0xc0026900,0x1c4,v[4],v[5],0xc0026900,0x1b3,v[6],v[7],
+        0xc0016900,0x1b6,v[8],0xc0016900,0x1b8,v[9],
+        0xc0016900,0x203,v[10],0xc0016900,0x8f,v[11],0xc00a1000,0};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int cs_set(U *p,U n,const U *v,U mod){
+    if(!p || n<25 || !v || v[1] || (mod&0xfffffc3f))return -1;
+    U regs=mod?(v[2]&0xfffffc3f)|mod:v[2];
+    U seq[]={0xc0027600,0x20c,v[0],0,0xc0027600,0x212,regs,v[3],
+        0xc0037600,0x207,v[4],v[5],v[6],0xc00a1000,0};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+static int draw_auto(U *p,U n,U count,U flags){
+    if(!p || n!=7 || (flags&0x1ffffffe))return -1;
+    U seq[]={0xc0012d00,count,2,0xc0021000,0};
+    memcpy(p,seq,sizeof seq);return 0;
+}
+// Count complete PM4 packets. Do not acknowledge GPU completion or invent a frame.
+static int inspect_batch(U count,const U *const *buffers,const U *sizes){
+    if(!count || count>64 || !buffers || !sizes)stop("invalid PM4 submission");
+    for(U i=0;i<count;i++){
+        const U *p=buffers[i];U words=sizes[i]/4,packets=0,draws=0,dispatches=0;
+        if(!p || (sizes[i]&3) || words>(1u<<22))stop("invalid PM4 length");
+        for(U j=0;j<words;){
+            U head=p[j],type=head>>30,len=type==2?1:2+((head>>16)&0x3fff);
+            if(type==1 || len>words-j)stop("invalid PM4 packet");
+            if(type==3){
+                U op=(head>>8)&255;
+                draws+=op==0x2d || op==0x27 || op==0x24 || op==0x25;
+                dispatches+=op==0x15 || op==0x16;
+            }
+            packets++;j+=len;
+        }
+        fprintf(stderr,"WOOC PM4 %u words %u packets %u draws %u dispatches\n",words,packets,draws,dispatches);
+    }
+    stop("GPU submission requires Liverpool renderer");
+}
+static int inspect_work(U work,U count,const U *const *buffers,const U *sizes){
+    return inspect_batch(count,buffers,sizes);
+}
+static uintptr_t command_service(const char *key){
+    static const RuntimeExport api[]={
+        {"sceVideoOutColorSettingsSetGamma_",gamma_set},{"sceVideoOutAdjustColor_",adjust_color},
+        {"sceVideoOutIsFlipPending",pending},{"sceVideoOutGetFlipStatus",flip_status},
+        {"sceGnmInsertWaitFlipDone",flip_wait},{"sceGnmSetVgtControl",vgt},{"sceGnmResetVgtControl",reset_vgt},
+        {"sceGnmSetVsShader",vs_set},{"sceGnmSetPsShader350",ps_set},{"sceGnmSetCsShaderWithModifier",cs_set},
+        {"sceGnmDrawIndexAuto",draw_auto},{"sceGnmSubmitCommandBuffers",inspect_batch},
+        {"sceGnmSubmitAndFlipCommandBuffers",inspect_batch},
+        {"sceGnmSubmitAndFlipCommandBuffersForWorkload",inspect_work},
+        {"sceGnmSubmitCommandBuffersForWorkload",inspect_work}
+    };
+    return RUNTIME_LOOKUP(api,key);
+}
