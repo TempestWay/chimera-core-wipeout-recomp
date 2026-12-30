@@ -6,3 +6,9 @@ miniz/
 *.psarc
 *.chimeraCore
 *.chimeraProject
+upstream/
+*.prx
+*.elf
+*.state
+*.tga
+*.log

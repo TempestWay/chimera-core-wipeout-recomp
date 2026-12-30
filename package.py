@@ -33,6 +33,7 @@ with zipfile.ZipFile('build/wipeout-recomp.chimeraCore','w',zipfile.ZIP_DEFLATED
     z.write('build/core.wbx','core.wbx')
     for name,obj in files.items(): z.writestr(name,json.dumps(obj,indent=2))
     z.writestr('LICENSES.md','\n\n'.join(Path(p).read_text() for p in
-        ['LICENSE','kit/LICENSE','kit/NOTICE','miniz/LICENSE','/usr/share/doc/fonts-dejavu-core/copyright']))
+        ['LICENSE','upstream/gpu/VENDOR.txt','kit/LICENSE','kit/NOTICE','miniz/LICENSE','/usr/share/doc/fonts-dejavu-core/copyright']))
+
 
 

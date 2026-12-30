@@ -6,7 +6,8 @@ mb="$kit/build/cpp"
 sr="$mb/guest-sysroot"
 echo '#define MINIZ_EXPORT' > build/miniz_export.h
 /usr/bin/python3 package.py font
-# Only take the kernel key and once APIs. Host clocks and signals are excluded.
+/usr/bin/python3 sequences.py
+# Use miniBox clocks and process metadata, excluding host TSC calibration.
 sed -n '1,14p;16,87p;177,198p;208,229p;272,329p' upstream/src/runtime_kernel.c > build/keys.c
 echo 'static uint64_t read_tsc(void){return process_time_counter();}
 static uint64_t tsc_frequency(void){return 1000000000;}' >> build/keys.c
@@ -39,6 +40,7 @@ gcc -O2 -Iupstream/src -specs "$sr/lib/musl-gcc.specs" -fvisibility=hidden -mcmo
   -L"$sr/lib" -Wl,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_broadcast,-u,pthread_key_create \
   -lstdc++ -lgcc -lgcc_eh -lc -o build/core.wbx
 /usr/bin/python3 package.py
+
 
 
 
