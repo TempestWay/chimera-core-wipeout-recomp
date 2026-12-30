@@ -68,6 +68,7 @@ static void guard_leave(byte *p){*p=1;}
 static void *heap_api;
 static int set_heap(void *p){heap_api=p;return 0;}
 #include "memory.h"
+#include "media.h"
 static uintptr_t resolve(const char *key,int data){
     static u64 guard=0xd895c157103ac900ULL;
     static int internal=1;
@@ -97,7 +98,7 @@ static uintptr_t resolve(const char *key,int data){
 
     #undef SERVICE
     uintptr_t (*resolvers[])(const char*)={runtime_thread_resolve,runtime_mutex_resolve,runtime_kernel_resolve,
-        runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve,runtime_extra_resolve,runtime_services_resolve,memory_service};
+        runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve,runtime_extra_resolve,runtime_services_resolve,memory_service,media_service};
     char canonical[128];
     if(strstr(key,"#libScePosix")){
         snprintf(canonical,sizeof canonical,"%.11s#libkernel",key);key=canonical;
@@ -166,6 +167,7 @@ static void start_runtime(void){
     ((void(*)(void*,void(*)(void)))(image+linked.entry))(&args,finish);
     stop("entry returned");
 }
+
 
 
 
