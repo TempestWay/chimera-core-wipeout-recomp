@@ -161,30 +161,39 @@ static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
     memcpy(p,seq,sizeof seq);return 0;
 }
 // Track shader register writes within a submission. Addresses are guest values.
-typedef struct {U sh[0x400];U dispatches,draws;} Pm4State;
+#include "compute.h"
+typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills;u64 written;} Pm4State;
 static int decode_packet(Pm4State *s,const U *p,U len){
     U op=(p[0]>>8)&255;
     switch(op){
-    case 0x76:{
+    case 0x69:case 0x76:{
         U first=p[1]&65535;
         if(len<3 || first>=0x400 || len-2>0x400-first)return 0;
-        memcpy(s->sh+first,p+2,(len-2)*4);break;
+        memcpy((op==0x76?s->sh:s->ctx)+first,p+2,(len-2)*4);break;
     }
     case 0x15:
         if(len!=5)return 0;
         if(!s->dispatches)fprintf(stderr,"WOOC PM4 dispatch %ux%ux%u local %ux%ux%u CS %08x:%08x\n",
             p[1],p[2],p[3],s->sh[0x207],s->sh[0x208],s->sh[0x209],s->sh[0x20d],s->sh[0x20c]);
+        if(s->execute){
+            U count=run_fill(s->sh,p);
+            if(count){s->fills++;s->written+=4ULL*count;}
+            else s->execute=0;
+        }
         s->dispatches++;break;
     case 0x16:
         if(len!=3 && len!=4)return 0;
-        s->dispatches++;break;
+        s->execute=0;s->dispatches++;break;
     case 0x2d:case 0x27:case 0x24:case 0x25:case 0x35:
-        s->draws++;break;
+        if(s->execute)fprintf(stderr,"WOOC first draw op %x VS %x PS %x mask %x depth %x target %x\n",
+            op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318]);
+        s->execute=0;s->draws++;break;
     }
     return 1;
 }
 // Run on the small startup ZIP, inside the same miniBox as the full game.
 static int test_packets(void){
+    if(!test_fill())return 0;
     Pm4State s={0};
     U p[40]={0},v[]={0x123,0,0,0,8,4,1};
     if(update_vs(p,29,v,0) || p[9]!=0xc01e0207 || p[12]!=0xc01e01b1
@@ -211,7 +220,7 @@ static int test_packets(void){
 // Do not acknowledge GPU completion or invent a frame.
 static int inspect_batch(U count,const U *const *buffers,const U *sizes){
     if(!count || count>64 || !buffers || !sizes)stop("invalid PM4 submission");
-    Pm4State s={0};
+    Pm4State s={.execute=1};
     for(U i=0;i<count;i++){
         const U *p=buffers[i];U words=sizes[i]/4,packets=0;
         s.draws=s.dispatches=0;
@@ -224,7 +233,8 @@ static int inspect_batch(U count,const U *const *buffers,const U *sizes){
         }
         fprintf(stderr,"WOOC PM4 %u words %u packets %u draws %u dispatches\n",words,packets,s.draws,s.dispatches);
     }
-    stop("GPU submission requires Liverpool renderer");
+    fprintf(stderr,"WOOC CPU fills %u bytes %lu\n",s.fills,s.written);
+    stop(s.fills?"GPU batch incomplete / software rasterizer needed":"Unsupported GPU program");
 }
 static int inspect_ring(U id,U end){
     if(!id || id>64)return 0x80d17001;

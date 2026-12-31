@@ -32,7 +32,11 @@ try {
         foreach($mark in 'WOOC module 0 returned 0','WOOC module 1 returned 0','WOOC module 2 returned 0','WOOC entering +0x80','Welcome to WipEout','FIOS2: built'){
             if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
         }
-        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped' | ForEach-Object Line
+        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4' | ForEach-Object Line
+        if(!$log.Contains('WOOC VideoOut registered 2 buffers 1920x1080')){throw 'VideoOut registration missing'}
+        if($log -notmatch 'WOOC PM4 \d+ words \d+ packets [1-9]\d* draws [1-9]\d* dispatches'){
+            throw 'No PM4 batch with draws and compute dispatches'
+        }
     }
     if((Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
     & $runner @common --state loader.state --frames 1 --dump BOOT=restored.bin --dump LINK=restored-link.bin --screenshot 0=restored.tga *> restore.log
