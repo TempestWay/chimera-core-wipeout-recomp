@@ -32,10 +32,19 @@ try {
         foreach($mark in 'WOOC module 0 returned 0','WOOC module 1 returned 0','WOOC module 2 returned 0','WOOC entering +0x80','Welcome to WipEout','FIOS2: built'){
             if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
         }
-        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4' | ForEach-Object Line
+        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4|WOOC CPU|WOOC first draw' | ForEach-Object Line
         if(!$log.Contains('WOOC VideoOut registered 2 buffers 1920x1080')){throw 'VideoOut registration missing'}
         if($log -notmatch 'WOOC PM4 \d+ words \d+ packets [1-9]\d* draws [1-9]\d* dispatches'){
             throw 'No PM4 batch with draws and compute dispatches'
+        }
+        $fills=[regex]::Matches($log,'WOOC CPU fill (\d+) words, first ([0-9a-f]+) last ([0-9a-f]+)')
+        $expectedWords=2088960,5120,5120,5120
+        if($fills.Count -lt 4){throw 'Missing pre-draw compute fills'}
+        for($i=0;$i -lt 4;$i++){
+            $g=$fills[$i].Groups
+            if([int]$g[1].Value -ne $expectedWords[$i] -or $g[2].Value -ne '00000000' -or $g[3].Value -ne '00000000'){
+                throw "Unexpected fill $i"
+            }
         }
     }
     if((Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
