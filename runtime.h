@@ -75,13 +75,13 @@ void __cyg_profile_func_enter(void *fn,void *caller){
     unsigned current=__atomic_load_n(&epoch,__ATOMIC_RELAXED);
     if(last_epoch!=current){last_epoch=current;sample_count=0;}
     unsigned n=++sample_count;
-    if(n<131072 || (n&(n-1)))return;
+    if(!(current>=10 && current<=11 && n<=256) && (n<4096 || (n&(n-1))))return;
     const char *name="internal";
     for(int i=0;i<NI;i++)if(endpoints[i]==(uintptr_t)fn){
         name=runtime_symbol(linked.name[i]);if(!name)name=linked.name[i];break;
     }
     fprintf(stderr,"WOOC service sample %u calls %u %s caller +%lx\n",current,n,name,(u64)caller-(u64)image);
-    if(n>=16777216)stop("service loop without VideoOut");
+    if(n>=1048576 && current>=10)stop("service loop without VideoOut");
 }
 static _Thread_local byte tls[5][2048] __attribute__((aligned(64)));
 void set_game_tcb(void *ptr){
