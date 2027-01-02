@@ -126,7 +126,7 @@ static uintptr_t resolve(const char *key,int data){
 
     #undef SERVICE
     uintptr_t (*resolvers[])(const char*)={runtime_thread_resolve,runtime_mutex_resolve,runtime_kernel_resolve,
-        runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve,runtime_extra_resolve,runtime_services_resolve,memory_service,media_service,video_service,pad_service,gnm_service,command_service};
+        runtime_sema_resolve,runtime_rwlock_resolve,runtime_content_resolve,runtime_json_resolve,runtime_rtc_resolve,runtime_extra_resolve,runtime_services_resolve,memory_service,media_service,video_service,pad_service,gnm_service,command_service};
     char canonical[128];
     if(strstr(key,"#libScePosix")){
         snprintf(canonical,sizeof canonical,"%.11s#libkernel",key);key=canonical;

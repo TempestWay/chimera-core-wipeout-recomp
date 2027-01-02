@@ -34,7 +34,7 @@ gcc -O2 -Iupstream/src -specs "$sr/lib/musl-gcc.specs" -fvisibility=hidden -mcmo
   -fcf-protection=none -fno-stack-protector -fno-pic -fno-pie -DCHIMERA_GUEST \
   -Ikit/extern/emulibc -Ikit/source/guest/include -Ikit/extern/jsmn -Ibuild -Iminiz \
   -DMINIZ_NO_TIME -DMINIZ_NO_STDIO -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
-  guest.c build/services.c build/keys.c build/extra.c build/thread.c upstream/src/runtime_{mutex,rwlock,sema,content}.c miniz/miniz{,_zip,_tinfl,_tdef}.c -static -no-pie \
+  guest.c build/services.c build/keys.c build/extra.c build/thread.c upstream/src/runtime_{mutex,rwlock,sema,content,json,rtc}.c miniz/miniz{,_zip,_tinfl,_tdef}.c -static -no-pie \
   -Wl,-Ttext-segment=0x1000000000,--eh-frame-hdr,-O2,--no-relax,-z,stack-size=8388608 \
   -T "$kit/source/guest/linkscript.T" "$mb/source/guest/"{cxxglue,emulibc}.c.o \
   -L"$sr/lib" -Wl,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_broadcast,-u,pthread_key_create \
