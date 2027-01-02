@@ -14,11 +14,13 @@ static int adjust_color(int h,const float *settings){
     return 0;
 }
 static u64 labels[16];
+static u64 flip_count,flip_arg;
+static U flip_index=~0u;
 static int pending(int h){return h==1 && display.opened?0:0x8029000b;}
 static int flip_status(int h,u64 *out){
     if(!out)return 0x80290002;
     if(pending(h))return 0x8029000b;
-    memset(out,0,64);out[3]=UINT64_MAX;out[7]=UINT32_MAX;
+    memset(out,0,64);out[0]=flip_count;out[3]=flip_count?flip_arg:UINT64_MAX;out[7]=flip_index;
     return 0;
 }
 static int flip_wait(U *p,U n,int h,U index){
@@ -167,10 +169,38 @@ static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
 #include "exposure.h"
 #include "post.h"
 typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills,depth_done,identity_target;
-    U exposure,resolved,cleared;u64 written;} Pm4State;
+    U exposure,resolved,cleared,prepare_flip,output;u64 written;} Pm4State;
+static int pm4_sync(const U *p,U len,U op){
+    if(len!=(op==0x48?5:op==0x47?6:7))return 0;
+    u64 addr=p[2]|((u64)(p[3]&65535)<<32);
+    if(op==0x3c){
+        if(p[1]!=0x13 || (!gpu_span(addr,4,0) &&
+           !(addr>=(u64)labels && addr<=(u64)labels+sizeof labels-4 && !(addr&3))))return 0;
+        return (*(const U*)addr&p[5])==(p[4]&p[5]);
+    }
+    U mode=p[3]>>29;
+    if(!gpu_span(addr,4,0))return 0;
+    if(op==0x48 && mode==2){memcpy((void*)addr,p+4,4);return 1;}
+    if(op==0x47 && mode==1){memcpy((void*)addr,p+4,4);return 1;}
+    if(op==0x47 && mode==2 && gpu_span(addr,8,0)){memcpy((void*)addr,p+4,8);return 1;}
+    if(op==0x47 && mode==4 && gpu_span(addr,8,0)){
+        extern uint64_t runtime_process_time_counter(void);
+        u64 timestamp=runtime_process_time_counter();memcpy((void*)addr,&timestamp,8);return 1;
+    }
+    return 0;
+}
 static int decode_packet(Pm4State *s,const U *p,U len){
     U op=(p[0]>>8)&255;
     switch(op){
+    case 0x10:
+        if(p[1]==0x68750777)s->prepare_flip=1;
+        break;
+    case 0x3c:case 0x47:case 0x48:
+        if(s->execute && !pm4_sync(p,len,op)){
+            fprintf(stderr,"WOOC pending sync %x %x %x %x\n",op,p[1],p[2],p[3]);
+            s->execute=0;
+        }
+        break;
     case 0x69:case 0x76:{
         U first=p[1]&65535;
         if(len<3 || first>=0x400 || len-2>0x400-first)return 0;
@@ -208,7 +238,7 @@ static int decode_packet(Pm4State *s,const U *p,U len){
                 // Both outputs are now materialized in guest memory.
             }else if(op==0x27 && s->draws>=14 && s->draws<28 &&
                      bloom_zero(s->ctx,s->sh,p,len,s->draws+1,s->resolved)){
-                // Blending leaves this existing zero surface unchanged.
+                s->output=s->ctx[0x318];
             }else{
                 fprintf(stderr,"WOOC pending draw %u op %x VS %x PS %x mask %x depth %x target %x scissor %x\n",
                     s->draws+1,op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318],s->ctx[0xd]);
@@ -245,8 +275,7 @@ static int test_packets(void){
     U overflow[]={0xc0027600,0x3ff,1,2};
     return !decode_packet(&s,overflow,4) && s.dispatches==3 && s.draws==1;
 }
-// Do not acknowledge GPU completion or invent a frame.
-static int inspect_batch(U count,const U *const *buffers,const U *sizes){
+static int process_batch(U count,const U *const *buffers,const U *sizes,U h,U index,u64 arg){
     if(!count || count>64 || !buffers || !sizes)stop("invalid PM4 submission");
     Pm4State s={.execute=1};
     for(U i=0;i<count;i++){
@@ -262,8 +291,38 @@ static int inspect_batch(U count,const U *const *buffers,const U *sizes){
         fprintf(stderr,"WOOC PM4 %u words %u packets %u draws %u dispatches\n",words,packets,s.draws,s.dispatches);
     }
     fprintf(stderr,"WOOC CPU fills %u bytes %lu\n",s.fills,s.written);
+    if(s.execute && count==1 && s.draws==28 && s.fills==6 && s.prepare_flip && h==1 && index<16){
+        u64 addr=(u64)display.buffers[index];
+        const U *attr=display.attributes[index];
+        fprintf(stderr,"WOOC flip request %u output %x registered %lx fmt %x\n",index,s.output,addr,attr[0]);
+        if(addr!=((u64)s.output<<8) || attr[3]!=1920 || attr[4]!=1080 ||
+           !uniform_zero(addr,1920*1080*4))stop("unsupported scanout surface");
+        U color=0xff000000|(*(const U*)addr&0xffffff);
+        for(U y=0;y<540;y++)for(U x=0;x<960;x++)pixels[y][x]=color;
+        flip_index=index;flip_arg=arg;flip_count++;
+        for(int i=0;i<32;i++)if(queues[i].used)for(int j=0;j<32;j++){
+            Event *ev=queues[i].slots+j;
+            if(ev->filter==-13){ev->data=ev->id?flip_count:arg;queues[i].pending|=1u<<j;}
+        }
+        fprintf(stderr,"WOOC VideoOut flip %lu index %u color %08x\n",flip_count,index,color);
+        yield_frame();return 0;
+    }
     stop(s.fills?"GPU batch incomplete / software rasterizer needed":"Unsupported GPU program");
 }
+static int inspect_batch(U count,const U *const *buffers,const U *sizes){
+    return process_batch(count,buffers,sizes,0,0,0);
+}
+static int submit_flip(U count,const U *const *buffers,const U *sizes,const U *const *ccb,
+                       const U *csizes,U h,U index,U mode,u64 arg){
+    if(ccb && csizes && count<=64)
+        for(U i=0;i<count;i++)if(csizes[i])stop("constant command buffer");
+    return process_batch(count,buffers,sizes,h,index,arg);
+}
+static int work_flip(U work,U count,const U *const *buffers,const U *sizes,const U *const *ccb,
+                     const U *csizes,U h,U index,U mode,u64 arg){
+    return submit_flip(count,buffers,sizes,ccb,csizes,h,index,mode,arg);
+}
+static int submit_done(void){return 0;}
 static int inspect_ring(U id,U end){
     if(!id || id>64)return 0x80d17001;
     struct compute_ring *r=&rings[id-1];
@@ -297,8 +356,8 @@ static uintptr_t command_service(const char *key){
         {"sceGnmAreSubmitsAllowed",submits_allowed},
         {"sceGnmInsertPushMarker",push_marker},{"sceGnmInsertPopMarker",pop_marker},
         {"sceGnmInsertPushColorMarker",push_color},{"sceGnmInsertSetMarker",set_marker},
-        {"sceGnmSubmitAndFlipCommandBuffers",inspect_batch},
-        {"sceGnmSubmitAndFlipCommandBuffersForWorkload",inspect_work},
+        {"sceGnmSubmitAndFlipCommandBuffers",submit_flip},{"sceGnmSubmitDone",submit_done},
+        {"sceGnmSubmitAndFlipCommandBuffersForWorkload",work_flip},
         {"sceGnmSubmitCommandBuffersForWorkload",inspect_work}
     };
     return RUNTIME_LOOKUP(api,key);

@@ -8,6 +8,24 @@ static byte *image;
 static pthread_mutex_t run_lock=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t stopped=PTHREAD_COND_INITIALIZER;
 static int halted;
+static int frame_ready;
+static pthread_cond_t resume_game=PTHREAD_COND_INITIALIZER;
+static void yield_frame(void){
+    pthread_mutex_lock(&run_lock);
+    frame_ready=1;
+    pthread_cond_signal(&stopped);
+    while(frame_ready && !halted)pthread_cond_wait(&resume_game,&run_lock);
+    pthread_mutex_unlock(&run_lock);
+}
+static void next_frame(void){
+    pthread_mutex_lock(&run_lock);
+    if(frame_ready && !halted){
+        frame_ready=0;
+        pthread_cond_signal(&resume_game);
+        while(!frame_ready && !halted)pthread_cond_wait(&stopped,&run_lock);
+    }
+    pthread_mutex_unlock(&run_lock);
+}
 static _Thread_local void *game_tcb;
 static int verify_image(void){
     struct sha256 hash;
@@ -187,7 +205,7 @@ static void start_runtime(void){
     }
     if(rc){snprintf(status_line,sizeof status_line,"Game thread error %d",rc);return;}
     pthread_mutex_lock(&run_lock);
-    while(!halted)pthread_cond_wait(&stopped,&run_lock);
+    while(!halted && !frame_ready)pthread_cond_wait(&stopped,&run_lock);
     pthread_mutex_unlock(&run_lock);
 }
 

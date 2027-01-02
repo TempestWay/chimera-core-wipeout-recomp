@@ -107,10 +107,16 @@ ECL_EXPORT int Init(void){
     draw();return 1;
 }
 ECL_EXPORT void SetButton(int i,int v){
-    if(i==0){if(v && !down){details^=1;draw();}down=v;}
+    if(i==0){if(v && !down && !frame_ready){details^=1;draw();}down=v;}
 }
 ECL_EXPORT void SetAxis(int i,int v){}
-ECL_EXPORT void FrameAdvance(uint64_t f){if(!started){started=1;if(!partial)start_runtime();else strcpy(status_line,"Link only / missing PSARC media");draw();}}
+ECL_EXPORT void FrameAdvance(uint64_t f){
+    if(!started){
+        started=1;
+        if(!partial)start_runtime();else strcpy(status_line,"Link only / missing PSARC media");
+    }else if(!partial && !halted)next_frame();
+    if(!frame_ready)draw();
+}
 ECL_EXPORT uint32_t *GetVideoBgra(void){return pixels[0];}
 ECL_EXPORT int GetVideoWidth(void){return 960;}
 ECL_EXPORT int GetVideoHeight(void){return 540;}
