@@ -165,7 +165,9 @@ static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
 #include "surface.h"
 #include "reduction.h"
 #include "exposure.h"
-typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills,depth_done,identity_target;u64 written;} Pm4State;
+#include "post.h"
+typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills,depth_done,identity_target;
+    U exposure,resolved,cleared;u64 written;} Pm4State;
 static int decode_packet(Pm4State *s,const U *p,U len){
     U op=(p[0]>>8)&255;
     switch(op){
@@ -197,7 +199,16 @@ static int decode_packet(Pm4State *s,const U *p,U len){
                     reduce_quad(s->ctx,s->sh,p,len,s->draws-2,s->identity_target)){
                 // The next level samples this logical surface directly.
             }else if(op==0x27 && s->draws==10 && adapt_exposure(s->ctx,s->sh,p,len)){
-                // The next pass reads the exposure target as a constant buffer.
+                s->exposure=s->ctx[0x318];
+            }else if(op==0x2d && s->draws==11 && resolve_hdr(s->ctx,s->sh,s->identity_target,s->exposure)){
+                s->resolved=s->ctx[0x318];
+            }else if(full && s->draws==12 && expand_clear(s->ctx)){
+                s->cleared=s->ctx[0x318];
+            }else if(op==0x2d && s->draws==13 && split_channels(s->ctx,s->sh,s->cleared)){
+                // Both outputs are now materialized in guest memory.
+            }else if(op==0x27 && s->draws>=14 && s->draws<28 &&
+                     bloom_zero(s->ctx,s->sh,p,len,s->draws+1,s->resolved)){
+                // Blending leaves this existing zero surface unchanged.
             }else{
                 fprintf(stderr,"WOOC pending draw %u op %x VS %x PS %x mask %x depth %x target %x scissor %x\n",
                     s->draws+1,op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318],s->ctx[0xd]);

@@ -70,7 +70,7 @@ static int exposure_lane(const U *code,U x,const float *params,float avg,float p
     for(U pc=11;pc<166;){
         // Two outstanding image reads complete at their matching WAITCNTs.
         switch(pc){
-        case 13:case 35:pc+=2;continue;
+        case 13:case 34:pc+=2;continue;
         case 17:case 20:case 21:case 22:case 24:pc++;continue;
         case 52:a.v[3]=avg;pc++;continue;
         case 56:a.v[1]=prev;pc++;continue;
