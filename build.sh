@@ -14,9 +14,9 @@ static uint64_t tsc_frequency(void){return 1000000000;}' >> build/keys.c
 sed -n '111,165p' upstream/src/runtime_kernel.c >> build/keys.c
 echo 'static const RuntimeExport exports[]={' >> build/keys.c
 sed -n '332,342p;347,349p;352,353p;/{"scePthreadOnce"/,$p' upstream/src/runtime_kernel.c >> build/keys.c
-sed -n '1,167p;182,206p;213,258p;264,347p;457,466p;487,493p' upstream/src/runtime_extra.c > build/extra.c
+sed -n '1,167p;182,206p;213,258p;264,390p;457,466p;487,493p' upstream/src/runtime_extra.c > build/extra.c
 echo 'static const RuntimeExport exports[]={' >> build/extra.c
-sed -n '533p;571,584p;587,588p;590,630p' upstream/src/runtime_extra.c >> build/extra.c
+sed -n '533p;571,584p;587,588p;590,630p;633,650p' upstream/src/runtime_extra.c >> build/extra.c
 echo '}; uintptr_t runtime_extra_resolve(const char *key){return RUNTIME_LOOKUP(exports,key);}' >> build/extra.c
 # miniBox provides pthread stacks and TLS. Avoid desktop-specific thread setup.
 sed -e '/asm\/prctl.h/d' -e '/syscall(SYS_arch_prctl/c\    extern void set_game_tcb(void *); set_game_tcb(base);' \
