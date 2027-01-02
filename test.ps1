@@ -32,7 +32,7 @@ try {
         foreach($mark in 'WOOC module 0 returned 0','WOOC module 1 returned 0','WOOC module 2 returned 0','WOOC entering +0x80','Welcome to WipEout','FIOS2: built'){
             if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
         }
-        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4|WOOC CPU|WOOC first draw' | ForEach-Object Line
+        Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4|WOOC CPU|WOOC FMASK|WOOC pending draw' | ForEach-Object Line
         if(!$log.Contains('WOOC VideoOut registered 2 buffers 1920x1080')){throw 'VideoOut registration missing'}
         if($log -notmatch 'WOOC PM4 \d+ words \d+ packets [1-9]\d* draws [1-9]\d* dispatches'){
             throw 'No PM4 batch with draws and compute dispatches'
@@ -45,6 +45,14 @@ try {
             if([int]$g[1].Value -ne $expectedWords[$i] -or $g[2].Value -ne '00000000' -or $g[3].Value -ne '00000000'){
                 throw "Unexpected fill $i"
             }
+        }
+        $cursor=$log.IndexOf('WOOC CPU depth 8847360 samples value 3f800000 first 3f800000 last 3f800000')
+        if($cursor -lt 0){throw 'Missing multisample Z32 clear'}
+        $cursor=$log.IndexOf('WOOC FMASK cleared target',$cursor)
+        if($cursor -lt 0){throw 'Missing cleared CMASK check'}
+        foreach($dim in 256,128,64,32,16,8,4,2){
+            $cursor=$log.IndexOf("WOOC CPU luminance ${dim}x${dim} first 0.000000 last 0.000000",$cursor)
+            if($cursor -lt 0){throw "Missing or incorrect startup luminance at width $dim"}
         }
     }
     if((Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
