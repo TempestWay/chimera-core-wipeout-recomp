@@ -88,6 +88,7 @@ static int load(mz_zip_archive *z){
 }
 ECL_EXPORT const char *GetLoadError(void){return error;}
 ECL_EXPORT int Init(void){
+    setvbuf(stderr,NULL,_IONBF,0);
     char name[1024]="rom";
     error="Cannot mount game ZIP";
     if(wbx_slot_count("game") && !wbx_slot_name("game",0,name,sizeof name))return 0;

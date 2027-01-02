@@ -300,6 +300,7 @@ static int process_batch(U count,const U *const *buffers,const U *sizes,U h,U in
         U color=0xff000000|(*(const U*)addr&0xffffff);
         for(U y=0;y<540;y++)for(U x=0;x<960;x++)pixels[y][x]=color;
         flip_index=index;flip_arg=arg;flip_count++;
+        __atomic_add_fetch(&epoch,1,__ATOMIC_RELAXED);
         for(int i=0;i<32;i++)if(queues[i].used)for(int j=0;j<32;j++){
             Event *ev=queues[i].slots+j;
             if(ev->filter==-13){ev->data=ev->id?flip_count:arg;queues[i].pending|=1u<<j;}

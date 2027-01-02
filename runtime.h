@@ -64,6 +64,25 @@ static void missing(unsigned i){
     fprintf(stderr,"WOOC import %u caller +%lx\n",i,(unsigned long)__builtin_return_address(0)-(unsigned long)image);
     const char *s=runtime_symbol(linked.name[i]);stop(s?s:linked.name[i]);
 }
+// Diagnostic counters cover only guest runtime services compiled by build.sh.
+// Avoid per-call output and keep the instrumentation itself uninstrumented.
+static uintptr_t endpoints[NI];
+static _Thread_local unsigned sample_count,last_epoch;
+static unsigned epoch;
+void __cyg_profile_func_exit(void *fn,void *caller){}
+void __cyg_profile_func_enter(void *fn,void *caller){
+    if(!image || halted)return;
+    unsigned current=__atomic_load_n(&epoch,__ATOMIC_RELAXED);
+    if(last_epoch!=current){last_epoch=current;sample_count=0;}
+    unsigned n=++sample_count;
+    if(n<131072 || (n&(n-1)))return;
+    const char *name="internal";
+    for(int i=0;i<NI;i++)if(endpoints[i]==(uintptr_t)fn){
+        name=runtime_symbol(linked.name[i]);if(!name)name=linked.name[i];break;
+    }
+    fprintf(stderr,"WOOC service sample %u calls %u %s caller +%lx\n",current,n,name,(u64)caller-(u64)image);
+    if(n>=16777216)stop("service loop without VideoOut");
+}
 static _Thread_local byte tls[5][2048] __attribute__((aligned(64)));
 void set_game_tcb(void *ptr){
     game_tcb=ptr;
@@ -169,6 +188,7 @@ static void *run_game(void *unused){
         u64 *r=linked.rel[j],id=r[2],addr=(u64)image+id;
         if(r[1]){
             addr=resolve(linked.name[id],r[1]==2);
+            if(addr && r[1]==1)endpoints[id]=addr;
             if(!addr && binding[id] && binding[id][2]==r[1])addr=(u64)image+binding[id][1];
             if(!addr && r[1]==2)stop(linked.name[id]);
             if(!addr)addr=(u64)(stubs+32*id);
