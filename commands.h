@@ -164,6 +164,7 @@ static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
 #include "compute.h"
 #include "surface.h"
 #include "reduction.h"
+#include "exposure.h"
 typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills,depth_done,identity_target;u64 written;} Pm4State;
 static int decode_packet(Pm4State *s,const U *p,U len){
     U op=(p[0]>>8)&255;
@@ -195,6 +196,8 @@ static int decode_packet(Pm4State *s,const U *p,U len){
             else if(op==0x27 && s->draws>=2 &&
                     reduce_quad(s->ctx,s->sh,p,len,s->draws-2,s->identity_target)){
                 // The next level samples this logical surface directly.
+            }else if(op==0x27 && s->draws==10 && adapt_exposure(s->ctx,s->sh,p,len)){
+                // The next pass reads the exposure target as a constant buffer.
             }else{
                 fprintf(stderr,"WOOC pending draw %u op %x VS %x PS %x mask %x depth %x target %x scissor %x\n",
                     s->draws+1,op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318],s->ctx[0xd]);
@@ -207,7 +210,7 @@ static int decode_packet(Pm4State *s,const U *p,U len){
 }
 // Run on the small startup ZIP, inside the same miniBox as the full game.
 static int test_packets(void){
-    if(!test_fill() || !test_depth() || !test_reduce())return 0;
+    if(!test_fill() || !test_depth() || !test_reduce() || !test_pixel())return 0;
     Pm4State s={0};
     U p[40]={0},v[]={0x123,0,0,0,8,4,1};
     if(update_vs(p,29,v,0) || p[9]!=0xc01e0207 || p[12]!=0xc01e01b1
