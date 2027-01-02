@@ -162,7 +162,8 @@ static int draw_index(U *p,U n,U count,u64 addr,U flags,U type){
 }
 // Track shader register writes within a submission. Addresses are guest values.
 #include "compute.h"
-typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills;u64 written;} Pm4State;
+#include "surface.h"
+typedef struct {U sh[0x400],ctx[0x400];U dispatches,draws,execute,fills,depth_done,identity_target;u64 written;} Pm4State;
 static int decode_packet(Pm4State *s,const U *p,U len){
     U op=(p[0]>>8)&255;
     switch(op){
@@ -185,15 +186,24 @@ static int decode_packet(Pm4State *s,const U *p,U len){
         if(len!=3 && len!=4)return 0;
         s->execute=0;s->dispatches++;break;
     case 0x2d:case 0x27:case 0x24:case 0x25:case 0x35:
-        if(s->execute)fprintf(stderr,"WOOC first draw op %x VS %x PS %x mask %x depth %x target %x\n",
-            op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318]);
-        s->execute=0;s->draws++;break;
+        if(s->execute){
+            int full=fullscreen_packet(s->sh,p,len);
+            if(full && !s->draws && s->fills==4 && clear_depth(s->ctx))s->depth_done=1;
+            else if(full && s->draws==1 && s->depth_done && init_samples(s->ctx,s->sh))
+                s->identity_target=s->ctx[0x318];
+            else{
+                fprintf(stderr,"WOOC pending draw %u op %x VS %x PS %x mask %x depth %x target %x scissor %x\n",
+                    s->draws+1,op,s->sh[0x48],s->sh[8],s->ctx[0x8e],s->ctx[0x200],s->ctx[0x318],s->ctx[0xd]);
+                s->execute=0;
+            }
+        }
+        s->draws++;break;
     }
     return 1;
 }
 // Run on the small startup ZIP, inside the same miniBox as the full game.
 static int test_packets(void){
-    if(!test_fill())return 0;
+    if(!test_fill() || !test_depth())return 0;
     Pm4State s={0};
     U p[40]={0},v[]={0x123,0,0,0,8,4,1};
     if(update_vs(p,29,v,0) || p[9]!=0xc01e0207 || p[12]!=0xc01e01b1
