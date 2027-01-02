@@ -49,7 +49,7 @@ static void downsample(const float *src,float *dst,U n){
 static int reduce_quad(const U *c,const U *sh,const U *p,U len,U level,U initial){
     if(level>=8 || !initial || !quad_inputs(sh,p,len))return 0;
     U n=256>>level,base=c[0x318];
-    if(!base || c[0xc] || c[0xd]!=(n|(n<<16)) || c[0x200] || c[0x202]!=0xcc0010 ||
+    if(!base || c[0xc] || c[0xd]!=(n|(n<<16)) || (c[0x200]&~0x70u) || c[0x202]!=0xcc0010 ||
        c[0x8e]!=15 || c[0x31c]!=0x42708 || sh[9] || !gpu_span((u64)base<<8,n*n*2,1))return 0;
     float *out=luma[level].red;
     if(!level){

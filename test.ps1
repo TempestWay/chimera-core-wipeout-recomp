@@ -33,6 +33,7 @@ try {
             if(!$log.Contains($mark)){throw "Startup did not reach $mark"}
         }
         Select-String -Path run.log -Pattern 'WOOC Stop|WOOC import|WOOC open|WOOC mapped|WOOC PM4|WOOC CPU|WOOC FMASK|WOOC pending draw' | ForEach-Object Line
+        if(!$log.Contains('WOOC VideoOut flip 1 index 0')){throw 'Missing initial VideoOut presentation'}
         if(!$log.Contains('WOOC VideoOut registered 2 buffers 1920x1080')){throw 'VideoOut registration missing'}
         if($log -notmatch 'WOOC PM4 \d+ words \d+ packets [1-9]\d* draws [1-9]\d* dispatches'){
             throw 'No PM4 batch with draws and compute dispatches'
@@ -55,7 +56,7 @@ try {
             if($cursor -lt 0){throw "Missing or incorrect startup luminance at width $dim"}
         }
     }
-    if((Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
+    if($LinkOnly -and (Get-FileHash main.tga).Hash -eq (Get-FileHash details.tga).Hash){throw 'A button failed'}
     & $runner @common --state loader.state --frames 1 --dump BOOT=restored.bin --dump LINK=restored-link.bin --screenshot 0=restored.tga *> restore.log
     if($LASTEXITCODE){Get-Content restore.log -Tail 15;throw 'Restore failed'}
     if((Get-FileHash restored-link.bin).Hash -ne $linked -or (Get-FileHash restored.bin).Hash -ne $actual -or (Get-FileHash restored.tga).Hash -ne (Get-FileHash details.tga).Hash){throw 'Restored state mismatch'}

@@ -89,7 +89,7 @@ static int exposure_lane(const U *code,U x,const float *params,float avg,float p
 static int adapt_exposure(const U *c,const U *sh,const U *p,U len){
     if(!quad_inputs(sh,p,len) || sh[9] || luma[7].width!=2 || sh[12]!=luma[7].base ||
        c[0xd]!=0x10003 || c[0xc] || c[0x31c]!=0x40738 || c[0x31d]!=0x1ce ||
-       c[0x200] || c[0x202]!=0xcc0010 || c[0x8e]!=15 || c[0x1e0])return 0;
+       (c[0x200]&~0x70u) || c[0x202]!=0xcc0010 || c[0x8e]!=15 || (c[0x1e0]&(1u<<30)))return 0;
     u64 code=(u64)sh[8]<<8,desc=sh[24]|((u64)sh[25]<<32),dest=(u64)c[0x318]<<8;
     if(!shader_match(code,680,"64835ecdd65fc9359d2c899912ac74251a6c0ca701e634b35b10f17c882e7be7") ||
        !gpu_span(desc,48,0) || !gpu_span(dest,64,1))return 0;

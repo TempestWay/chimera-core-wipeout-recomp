@@ -57,7 +57,7 @@ static int bloom_zero(const U *c,const U *sh,const U *p,U len,U draw,U resolved)
     // Multiplication, normalized Gaussian taps and additive recombination
     // preserve transparent black. Check both the source and blend destination.
     if(!quad_inputs(sh,p,len) || c[0x31c]!=0x8824 || c[0x202]!=0xcc0010 ||
-       c[0x8e]!=15 || c[0x200] || c[0x31a]>0x7f7f || sh[20]!=0x92)return 0;
+       c[0x8e]!=15 || (c[0x200]&~0x70u) || c[0x31a]>0x7f7f || sh[20]!=0x92)return 0;
     U size=4*64*(c[0x31a]+1);
     u64 dst=(u64)c[0x318]<<8,src=(u64)sh[12]<<8;
     if(!uniform_zero(dst,size))return 0;
