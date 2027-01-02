@@ -22,8 +22,15 @@ echo '}; uintptr_t runtime_extra_resolve(const char *key){return RUNTIME_LOOKUP(
 sed -e '/asm\/prctl.h/d' -e '/syscall(SYS_arch_prctl/c\    extern void set_game_tcb(void *); set_game_tcb(base);' \
     -e '/pthread_setname_np/d' -e 's/void \*stack_memory=runtime_low_map(.*);/void *stack_memory=NULL;/' \
     upstream/src/runtime_thread.c > build/thread.c
-sed -n '1,8p;10,223p;235,302p;332p;389,391p;480,586p;599,650p;691,700p;751,755p;761,762p;764,765p;768,776p;779p' upstream/src/runtime_services.c > build/services.c
-echo '{"sceSaveDataDialogInitialize",save_init},{"sceSaveDataDialogTerminate",save_term},
+sed -n '1,8p;10,223p;235,302p;332p;389,391p;480,586p;599,650p;691,709p;711,715p;717,719p;751,755p;761,762p;764,765p;768,776p;779p' upstream/src/runtime_services.c > build/services.c
+sed -n '17,21p;244,255p' upstream/src/runtime_webapi.c > build/webapi.inc
+echo 'static int32_t offline_web(void){return WEBAPI_NOT_SIGNED_IN;}' >> build/webapi.inc
+sed -i '/^static const RuntimeExport exports/i #include "webapi.inc"' build/services.c
+echo '{"sceNpWebApiInitialize",lib_init_id},{"sceNpWebApiTerminate",ok_void},
+{"sceNpWebApiCreateContext",offline_web},{"sceNpWebApiCreateContextA",offline_web},
+{"sceNpWebApiDeleteContext",ok_void},{"sceNpWebApiAbortRequest",ok_void},
+{"sceNpWebApiGetMemoryPoolStats",webapi_pool_stats},{"sceNpWebApiUtilityParseNpId",webapi_parse_npid},
+{"sceSaveDataDialogInitialize",save_init},{"sceSaveDataDialogTerminate",save_term},
 }; int runtime_pad_second_user(void){return 0;}
 uintptr_t runtime_services_resolve(const char *key){return RUNTIME_LOOKUP(exports,key);}' >> build/services.c
 sed -n '46,57p' upstream/src/runtime_file.c > build/stat-layout.h
